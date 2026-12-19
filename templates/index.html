@@ -1,18 +1,23 @@
 ﻿<!doctype html>
-<html lang="es">
+<html lang="{{ initial_lang or 'es' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Crear sorteo de amigo invisible online | Sorty</title>
-  <meta name="description" content="Crea tu sorteo de amigo invisible online con Sorty: agrega participantes, define exclusiones y envia resultados en minutos.">
+  <title>{% if initial_lang == 'en' %}Create Secret Santa via Email or WhatsApp | Sorty{% else %}Crear sorteo de amigo invisible por Email o WhatsApp | Sorty{% endif %}</title>
+  <meta name="description" content="{% if initial_lang == 'en' %}Create your free, ad-free Secret Santa draw. Add participants, set exclusions, and send private assignments via Email or WhatsApp.{% else %}Creá tu sorteo de amigo invisible gratis y sin publicidad. Cargá participantes, definí exclusiones y enviá asignaciones privadas por Email o WhatsApp.{% endif %}">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <link rel="canonical" href="{{ canonical_url }}">
+  <link rel="alternate" hreflang="es" href="{{ es_url }}">
+  <link rel="alternate" hreflang="en" href="{{ en_url }}">
+  <link rel="alternate" hreflang="x-default" href="{{ es_url }}">
 
   <meta property="og:type" content="website">
   <meta property="og:title" content="Crear sorteo de amigo invisible online | Sorty">
   <meta property="og:description" content="Organiza tu amigo invisible con participantes, exclusiones y envio de resultados en un solo flujo.">
   <meta property="og:url" content="{{ canonical_url }}">
   <meta property="og:image" content="{{ og_image_url }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta property="og:site_name" content="Sorty">
 
   <meta name="twitter:card" content="summary_large_image">
@@ -29,7 +34,7 @@
 </head>
 <body>
   <nav class="topbar">
-    <a href="/" class="brand" aria-label="Ir a la landing de Sorty">
+    <a href="{{ home_url or '/' }}" class="brand" aria-label="Ir a la landing de Sorty">
       <img src="{{ url_for('static', filename='sorty_logo.png') }}" alt="Sorty logo" class="brand-logo">
       <div>
         <div class="brand-name">Sorty</div>
@@ -37,9 +42,10 @@
       </div>
     </a>
     <div class="top-links">
-      <a href="#participants" class="nav-link">Participantes</a>
-      <a href="#exclusions" class="nav-link">Exclusiones</a>
-      <a href="#details" class="nav-link">Detalles</a>
+      <a href="#participants" class="nav-link" data-i18n="nav_participants">Participantes</a>
+      <a href="#exclusions" class="nav-link" data-i18n="nav_exclusions">Exclusiones</a>
+      <a href="#details" class="nav-link" data-i18n="nav_details">Detalles</a>
+      <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Cambiar idioma">ES</button>
       <button id="theme-toggle" class="theme-toggle" aria-label="Cambiar tema">
         <span class="theme-toggle-track">
           <span class="theme-toggle-thumb">
@@ -55,12 +61,12 @@
     <header class="hero">
       <div class="hero-grid">
         <div>
-          <h1>Configura tu sorteo</h1>
-          <p class="lede">Carga participantes, define reglas y envia resultados en un flujo simple.</p>
+          <h1 data-i18n="hero_title">Configurá tu sorteo</h1>
+          <p class="lede" data-i18n="hero_lede">Cargá participantes, definí exclusiones y enviá por Email o WhatsApp, gratis y sin publicidad.</p>
           <div class="badges">
-            <span class="badge soft">Administrador unico</span>
-            <span class="badge soft">Validacion de contacto</span>
-            <span class="badge soft">Envio directo</span>
+            <span class="badge soft" data-i18n="badge_no_ads">Sin publicidad</span>
+            <span class="badge soft" data-i18n="badge_channels">Email o WhatsApp</span>
+            <span class="badge soft" data-i18n="badge_private">Envío privado</span>
           </div>
         </div>
         <div class="hero-visual">
@@ -74,28 +80,28 @@
     <section class="card" id="participants">
       <div class="section-head">
         <div>
-          <p class="eyebrow">1. Participantes</p>
-          <h2 id="participants-title">Agrega nombre, email y marca un Administrador</h2>
+          <p class="eyebrow" data-i18n="step1_eyebrow">1. Participantes</p>
+          <h2 id="participants-title">Agregá nombre, email y marcá un Administrador</h2>
         </div>
-        <div class="hint">Administrador recibe el registro completo.</div>
+        <div class="hint" id="participants-count-hint">Máximo 20 participantes · 0/20</div>
       </div>
 
       <div class="channel-selector" id="channel-selector">
-        <span class="channel-label">Canal del sorteo</span>
+        <span class="channel-label" data-i18n="channel_label">Canal del sorteo</span>
         <label class="channel-option">
-          <input type="radio" name="draw-channel" value="email" checked>
+          <input type="radio" name="draw-channel" value="email" {% if initial_channel != 'whatsapp' %}checked{% endif %}>
           <span>Email</span>
         </label>
         <label class="channel-option">
-          <input type="radio" name="draw-channel" value="whatsapp">
-          <span>WhatsApp (Beta)</span>
+          <input type="radio" name="draw-channel" value="whatsapp" {% if initial_channel == 'whatsapp' %}checked{% endif %}>
+          <span>WhatsApp</span>
         </label>
       </div>
 
-      <form id="participant-form" class="form-grid">
+      <form id="participant-form" class="form-grid" novalidate>
         <label>
-          <span>Nombre</span>
-          <input type="text" id="name" placeholder="Ej: Sofia Perez" required>
+          <span data-i18n="field_name">Nombre</span>
+          <input type="text" id="name" maxlength="80" placeholder="Ej: Sofía Pérez" required>
         </label>
         <label id="email-contact-field">
           <span id="contact-label">Email</span>
@@ -104,22 +110,22 @@
         <label id="whatsapp-contact-field" class="hidden">
           <span>WhatsApp</span>
           <div class="phone-combo">
-            <select id="phone-country" aria-label="Prefijo de pais"></select>
-            <input type="tel" id="phone-local" placeholder="1122334455" inputmode="tel" autocomplete="tel-national">
+            <select id="phone-country" aria-label="Prefijo de país"></select>
+            <input type="tel" id="phone-local" placeholder="3518074317" inputmode="tel" autocomplete="tel-national">
           </div>
         </label>
         <label class="check" id="admin-wrapper">
-          <span class="check-text">Administrador</span>
+          <span class="check-text" data-i18n="field_admin">Administrador</span>
           <input type="checkbox" id="is-admin">
           <span class="check-switch" aria-hidden="true"></span>
         </label>
-        <button type="submit" class="button primary">Agregar</button>
-        <button type="button" id="cancel-edit" class="button ghost hidden">Cancelar edicion</button>
+        <button type="submit" class="button primary" data-i18n="btn_add">Agregar</button>
+        <button type="button" id="cancel-edit" class="button ghost hidden" data-i18n="btn_cancel_edit">Cancelar edición</button>
       </form>
 
-      <div class="mobile-participants-label hidden-mobile-desktop">Participantes</div>
+      <div class="mobile-participants-label hidden-mobile-desktop" data-i18n="nav_participants">Participantes</div>
 
-      <div id="participants-empty" class="empty">Aun no hay participantes.</div>
+      <div id="participants-empty" class="empty" data-i18n="empty_participants">Aún no hay participantes.</div>
       <div id="participants-table" class="table-wrap hidden">
         <table class="participants-table">
           <thead>
@@ -138,11 +144,11 @@
     <section class="card" id="exclusions">
       <div class="section-head">
         <div>
-          <p class="eyebrow">2. Exclusiones</p>
-          <h2>Define a quien no puede regalarle cada uno</h2>
+          <p class="eyebrow" data-i18n="step2_eyebrow">2. Exclusiones</p>
+          <h2 data-i18n="step2_title">Definí a quién no puede regalarle cada uno</h2>
         </div>
         <div class="section-actions">
-          <div class="hint">Solo agrega exclusiones si las necesitas.</div>
+          <div class="hint" data-i18n="step2_hint">Solo agregá exclusiones si las necesitás.</div>
           <button type="button" id="toggle-exclusions" class="button ghost collapse-btn" aria-expanded="false">
             Configurar exclusiones
           </button>
@@ -150,18 +156,22 @@
       </div>
       <div id="exclusions-summary" class="exclusions-summary mini"></div>
       <div id="exclusions-content" class="collapsible hidden">
-        <form id="exclusion-form" class="form-row">
+        <form id="exclusion-form" class="form-row exclusion-form-grid">
           <label>
-            <span>Quien regala</span>
+            <span data-i18n="ex_from_label">Quién regala</span>
             <select id="ex-from"></select>
           </label>
           <label>
-            <span>No puede regalar a</span>
+            <span data-i18n="ex_to_label">No puede regalar a</span>
             <select id="ex-to"></select>
           </label>
-          <button type="submit" class="button primary">Agregar exclusion</button>
+          <label class="inline-checkbox mutual-checkbox" for="ex-mutual">
+            <input type="checkbox" id="ex-mutual">
+            <span data-i18n="ex_mutual_label">Exclusión mutua (en ambos sentidos)</span>
+          </label>
+          <button type="submit" class="button primary" data-i18n="ex_add_btn">Agregar exclusión</button>
         </form>
-        <div id="exclusions-empty" class="empty">Sin exclusiones.</div>
+        <div id="exclusions-empty" class="empty" data-i18n="empty_exclusions">Sin exclusiones.</div>
         <div id="exclusions-list" class="chips"></div>
         <div id="exclusions-alert" class="alert hidden"></div>
       </div>
@@ -170,31 +180,38 @@
     <section class="card" id="details">
       <div class="section-head small">
         <div>
-          <p class="eyebrow">3. Detalles del sorteo</p>
-          <h2>Comparte presupuesto, fecha y nota grupal</h2>
+          <p class="eyebrow" data-i18n="step3_eyebrow">3. Detalles del sorteo</p>
+          <h2 data-i18n="step3_title">Compartí presupuesto, fecha del intercambio y mensaje grupal</h2>
         </div>
       </div>
       <div class="form-grid compact">
         <label>
-          <span>Presupuesto sugerido</span>
-          <input type="text" id="budget" placeholder="Ej: $20 - $30">
+          <span data-i18n="budget_label">Presupuesto sugerido por regalo — opcional</span>
+          <input type="text" id="budget" maxlength="120" placeholder="Ej.: 30.000–40.000">
+          <span class="field-help" data-i18n="budget_help">Indicá un monto o rango. Ej.: 30.000–40.000.</span>
         </label>
         <label>
-          <span>Fecha limite</span>
-          <input type="text" id="deadline" placeholder="Ej: 24/12 o 10 de enero">
+          <span data-i18n="deadline_label">Fecha del intercambio — opcional</span>
+          <input type="date" id="deadline">
+          <span class="field-help" data-i18n="deadline_help">Se incluirá en el mensaje de cada participante.</span>
+          <div id="deadline-error" class="field-error hidden"></div>
         </label>
       </div>
       <label class="block">
-        <span>Mensaje que veran todos *</span>
-        <textarea id="note" rows="3" placeholder="Ej: Entregamos en la cena, envolver algo creativo."></textarea>
+        <span class="label-with-counter">
+          <span data-i18n="note_label">Mensaje para los participantes — opcional</span>
+          <span id="note-counter" class="mini">0/500</span>
+        </span>
+        <textarea id="note" rows="3" maxlength="500" placeholder="Ej.: Entregamos en la cena, traer algo envuelto."></textarea>
+        <span class="field-help" data-i18n="note_help">Incluí el lugar, la forma de entrega o alguna indicación para los regalos.</span>
         <div id="note-error" class="field-error hidden"></div>
       </label>
     </section>
 
     <section class="actions card" id="actions">
       <div>
-        <h2>Listo para sortear</h2>
-        <p class="hint">Necesitas al menos 3 participantes y un Administrador. Verificamos que cada persona tenga al menos un receptor posible.</p>
+        <h2 data-i18n="actions_title">Listo para sortear</h2>
+        <p class="hint" data-i18n="actions_hint">Necesitás entre 3 y 20 participantes y un Administrador. Verificamos que cada persona tenga al menos un receptor posible.</p>
       </div>
       <div class="buttons">
         <button id="send" class="button primary">Enviar correos</button>
@@ -213,8 +230,8 @@
     </div>
   </footer>
 
-  <div id="toast" class="toast hidden"></div>
-  <div id="send-overlay" class="send-overlay hidden" aria-live="assertive">
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="send-overlay" class="send-overlay hidden" role="dialog" aria-modal="true" aria-live="assertive">
     <div class="send-overlay-card">
       <div id="send-spinner" class="send-spinner" aria-hidden="true"></div>
       <div id="send-check" class="send-check hidden" aria-hidden="true">
@@ -222,8 +239,11 @@
           <path d="M20 6L9 17l-5-5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path>
         </svg>
       </div>
+      <div id="send-warn" class="send-warn hidden" aria-hidden="true">!</div>
+      <div id="send-error-icon" class="send-error-icon hidden" aria-hidden="true">✕</div>
       <div id="send-overlay-text" class="send-overlay-text">Enviando...</div>
       <div id="send-overlay-sub" class="send-overlay-sub">Esto puede tardar algunos segundos.</div>
+      <div id="send-overlay-tip" class="send-overlay-tip hidden"></div>
       <div id="send-overlay-errors" class="send-overlay-errors hidden"></div>
       <div class="send-overlay-actions">
         <a id="send-overlay-link" class="button ghost hidden" href="#" target="_blank" rel="noopener">Ir al sorteo</a>
@@ -246,6 +266,8 @@
   <script>
     window.initialEmailMode = "{{ email_mode }}";
     window.initialWhatsappMode = "{{ whatsapp_mode }}";
+    window.initialChannel = "{{ initial_channel or 'email' }}";
+    window.initialLang = "{{ initial_lang or 'es' }}";
   </script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
