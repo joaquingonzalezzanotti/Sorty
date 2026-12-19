@@ -1,6 +1,6 @@
 import uuid
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import CheckConstraint, UniqueConstraint
@@ -9,10 +9,16 @@ from sqlalchemy.orm import synonym
 db = SQLAlchemy()
 
 
-def default_code(length: int = 8) -> str:
-  token = secrets.token_urlsafe(10)
-  cleaned = "".join(ch for ch in token if ch.isalnum())
-  return cleaned[:length].upper()
+def utcnow() -> datetime:
+  return datetime.now(timezone.utc)
+
+
+def default_code(length: int = 10) -> str:
+  while True:
+    token = secrets.token_urlsafe(16)
+    cleaned = "".join(ch for ch in token if ch.isalnum())
+    if len(cleaned) >= length:
+      return cleaned[:length].upper()
 
 
 exclusions = db.Table(
@@ -34,11 +40,16 @@ class Sorteo(db.Model):
   admin_contact = db.Column(db.String(320), nullable=False)  # sin encriptar
   # Transitional alias for legacy code paths still reading `email_admin`.
   email_admin = synonym("admin_contact")
+  channel = db.Column(db.String(20), nullable=True)
+  budget = db.Column(db.String(160), nullable=True)
+  deadline = db.Column(db.String(64), nullable=True)
+  note = db.Column(db.Text, nullable=True)
+  last_resend_at = db.Column(db.DateTime(timezone=True), nullable=True)
   estado = db.Column(db.String(20), nullable=False, default="borrador")
 
-  fecha_creacion = db.Column(db.DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+  fecha_creacion = db.Column(db.DateTime(timezone=True), default=utcnow, nullable=False)
   fecha_expiracion = db.Column(
-    db.DateTime(timezone=True), default=lambda: datetime.utcnow() + timedelta(days=7), nullable=False
+    db.DateTime(timezone=True), default=lambda: utcnow() + timedelta(days=30), nullable=False
   )
 
   participantes = db.relationship(
@@ -108,7 +119,7 @@ class EmailEnvio(db.Model):
   participant_id = db.Column(db.Integer, db.ForeignKey("participante.id", ondelete="CASCADE"), nullable=False)
   status = db.Column(db.String(20), nullable=False)
   error = db.Column(db.String(255))
-  updated_at = db.Column(db.DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+  updated_at = db.Column(db.DateTime(timezone=True), default=utcnow, nullable=False)
 
   __table_args__ = (
     UniqueConstraint("sorteo_id", "participant_id", name="uq_email_envio_sorteo_participante"),

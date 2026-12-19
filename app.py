@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime, timezone
 from email import message_from_bytes
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -19,10 +19,11 @@ from typing import Dict, List, Optional, Set, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_from_directory
+from markupsafe import escape as html_escape
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import joinedload
 
-from models import Asignacion, EmailEnvio, Participante, Sorteo, db
+from models import Asignacion, EmailEnvio, Participante, Sorteo, db, utcnow
 
 
 def resolve_database_uri() -> str:
@@ -128,6 +129,9 @@ def add_security_headers(response):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    vercel_env = (os.getenv("VERCEL_ENV") or "").strip().lower()
+    if vercel_env == "production" or request.is_secure:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
 
@@ -141,12 +145,14 @@ class AppError(Exception):
         code: Optional[str] = None,
         hint: Optional[str] = None,
         source: Optional[str] = None,
+        status_code: int = 400,
     ):
         super().__init__(message)
         self.message = message
         self.code = code
         self.hint = hint
         self.source = source
+        self.status_code = status_code
 
     def to_payload(self) -> dict:
         payload = {"ok": False, "error": self.message}
@@ -262,6 +268,11 @@ def kapso_error_hint(status_code: int, info: dict) -> str:
             "Revisa template/idioma y cantidad de parametros. "
             "Tambien valida que KAPSO_API_KEY y KAPSO_PHONE_NUMBER_ID pertenezcan al mismo proyecto LIVE."
         )
+    if code == "132018":
+        return (
+            "Meta rechazo un parametro del template (suele ocurrir por saltos de linea, tabs, "
+            "mas de 4 espacios seguidos o texto demasiado largo)."
+        )
     if code == "100" or "invalid parameter" in raw or "param" in raw:
         return "Hay un parametro invalido. Revisa nombre del template, idioma y orden/cantidad de variables."
     if "template" in raw and ("not found" in raw or "does not exist" in raw):
@@ -308,7 +319,42 @@ def build_kapso_app_error(status_code: int, detail: str, payload: dict) -> AppEr
 
 DRAW_CHANNELS = {"email", "whatsapp"}
 WHATSAPP_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+SLASH_DATE_RE = re.compile(r"^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4}))?$")
 DEFAULT_KAPSO_PHONE_NUMBER_ID = "1116659434858231"
+MAX_PARTICIPANTS = 20
+LARGE_DRAW_THRESHOLD = 10
+MAX_NAME_LENGTH = 80
+MAX_BUDGET_LENGTH = 120
+MAX_NOTE_LENGTH = 500
+SITE_LASTMOD = "2026-12-19"
+SPANISH_MONTHS = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+
+
+def is_production_env() -> bool:
+    return (os.getenv("VERCEL_ENV") or "").strip().lower() == "production"
+
+
+def resend_cooldown_seconds() -> int:
+    raw = (os.getenv("RESEND_COOLDOWN_SECONDS") or "120").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 120
 
 
 def normalize_channel(value: Optional[str]) -> str:
@@ -330,7 +376,19 @@ def normalize_whatsapp(value: str) -> str:
     if not compact.startswith("+"):
         raise AppError("Numero invalido. Usa formato internacional E.164, por ejemplo +5491122334455.")
 
-    normalized = "+" + re.sub(r"\D", "", compact[1:])
+    digits = re.sub(r"\D", "", compact[1:])
+    # Argentina mobile normalization: strip trunk 0 and ensure mobile '9' after +54.
+    if digits.startswith("54"):
+        rest = digits[2:]
+        if rest.startswith("90") and len(rest) == 12:
+            rest = "9" + rest[2:]
+        elif rest.startswith("0") and len(rest) == 11:
+            rest = rest[1:]
+        if len(rest) == 10 and not rest.startswith("9"):
+            rest = "9" + rest
+        digits = "54" + rest
+
+    normalized = "+" + digits
     if not WHATSAPP_E164_RE.match(normalized):
         raise AppError("Numero invalido. Usa formato internacional E.164, por ejemplo +5491122334455.")
     return normalized
@@ -339,17 +397,85 @@ def normalize_whatsapp(value: str) -> str:
 def normalize_contact(value: str, channel: str, participant_name: Optional[str] = None) -> str:
     if channel == "email":
         email = normalize_email(value)
-        if "@" not in email or "." not in email:
+        if not EMAIL_RE.match(email):
             target = f" para {participant_name}" if participant_name else ""
             raise AppError(f"Email invalido{target}.")
         return email
 
-    phone = normalize_whatsapp(value)
-    return phone
+    return normalize_whatsapp(value)
 
 
 def infer_channel_from_contact(contact: str) -> str:
     return "email" if "@" in (contact or "") else "whatsapp"
+
+
+def format_date_es(target_date: date) -> str:
+    return f"{target_date.day} de {SPANISH_MONTHS[target_date.month - 1]} de {target_date.year}"
+
+
+def parse_and_format_deadline(raw_value: Optional[str]) -> str:
+    raw = (raw_value or "").strip()
+    if not raw:
+        return ""
+
+    today = date.today()
+    iso_match = ISO_DATE_RE.match(raw)
+    if iso_match:
+        year, month, day = int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3))
+        try:
+            parsed = date(year, month, day)
+        except ValueError as exc:
+            raise AppError("La fecha del intercambio no es valida.") from exc
+        if parsed < today:
+            raise AppError("La fecha del intercambio no puede ser pasada.")
+        return format_date_es(parsed)
+
+    slash_match = SLASH_DATE_RE.match(raw)
+    if slash_match:
+        day = int(slash_match.group(1))
+        month = int(slash_match.group(2))
+        year_part = slash_match.group(3)
+        if year_part is not None:
+            year = int(year_part)
+            if len(year_part) == 2:
+                year += 2000
+        else:
+            year = today.year
+        try:
+            parsed = date(year, month, day)
+        except ValueError as exc:
+            raise AppError("La fecha del intercambio no es valida.") from exc
+        if year_part is None and parsed < today:
+            try:
+                parsed = date(year + 1, month, day)
+            except ValueError as exc:
+                raise AppError("La fecha del intercambio no es valida.") from exc
+        if parsed < today:
+            raise AppError("La fecha del intercambio no puede ser pasada.")
+        return format_date_es(parsed)
+
+    raise AppError("La fecha del intercambio no es valida. Selecciona una fecha del calendario.")
+
+
+def validate_and_clean_meta(raw_meta: Optional[dict], admin: dict) -> dict:
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    budget = (meta.get("budget") or "").strip()
+    deadline_raw = (meta.get("deadline") or "").strip()
+    note = (meta.get("note") or "").strip()
+
+    if len(budget) > MAX_BUDGET_LENGTH:
+        raise AppError(f"El presupuesto no puede superar los {MAX_BUDGET_LENGTH} caracteres.")
+    if len(note) > MAX_NOTE_LENGTH:
+        raise AppError(f"El mensaje grupal no puede superar los {MAX_NOTE_LENGTH} caracteres.")
+
+    deadline = parse_and_format_deadline(deadline_raw) if deadline_raw else ""
+
+    return {
+        "budget": budget,
+        "deadline": deadline,
+        "note": note,
+        "admin": admin,
+    }
 
 
 def apply_schema_compatibility_migrations() -> None:
@@ -358,25 +484,33 @@ def apply_schema_compatibility_migrations() -> None:
         return
 
     sorteo_columns = {column.get("name") for column in inspector.get_columns("sorteo")}
-    if "admin_contact" not in sorteo_columns:
-        with db.engine.begin() as connection:
-            connection.execute(text("ALTER TABLE sorteo ADD COLUMN admin_contact VARCHAR(320)"))
-            if "email_admin" in sorteo_columns:
-                connection.execute(
-                    text(
-                        "UPDATE sorteo "
-                        "SET admin_contact = email_admin "
-                        "WHERE (admin_contact IS NULL OR admin_contact = '') "
-                        "AND email_admin IS NOT NULL"
-                    )
-                )
+    is_postgres = db.engine.dialect.name.startswith("postgres")
 
+    def add_column_if_missing(col_name: str, pg_type: str, sqlite_type: str) -> bool:
+        if col_name in sorteo_columns:
+            return False
+        col_type = pg_type if is_postgres else sqlite_type
+        stmt = (
+            f"ALTER TABLE sorteo ADD COLUMN IF NOT EXISTS {col_name} {col_type}"
+            if is_postgres
+            else f"ALTER TABLE sorteo ADD COLUMN {col_name} {col_type}"
+        )
+        with db.engine.begin() as connection:
+            connection.execute(text(stmt))
+        sorteo_columns.add(col_name)
+        return True
+
+    added_admin_contact = add_column_if_missing("admin_contact", "VARCHAR(320)", "VARCHAR(320)")
+    add_column_if_missing("channel", "VARCHAR(20)", "VARCHAR(20)")
+    add_column_if_missing("budget", "VARCHAR(160)", "VARCHAR(160)")
+    add_column_if_missing("deadline", "VARCHAR(64)", "VARCHAR(64)")
+    add_column_if_missing("note", "TEXT", "TEXT")
+    add_column_if_missing("last_resend_at", "TIMESTAMPTZ", "DATETIME")
+
+    if added_admin_contact:
         app.logger.warning(
             "DB_SCHEMA_COMPAT added missing sorteo.admin_contact column from legacy schema."
         )
-        # Refresh column list after ALTER TABLE so fallback copy below has up-to-date metadata.
-        inspector = inspect(db.engine)
-        sorteo_columns = {column.get("name") for column in inspector.get_columns("sorteo")}
 
     if "admin_contact" in sorteo_columns and "email_admin" in sorteo_columns:
         with db.engine.begin() as connection:
@@ -401,11 +535,18 @@ def ensure_database_schema() -> None:
 
 
 def validate_participants(raw: List[dict], channel: str) -> List[dict]:
+    if not isinstance(raw, list):
+        raise AppError("Formato de participantes invalido.")
+    if len(raw) > MAX_PARTICIPANTS:
+        raise AppError(f"El maximo permitido es {MAX_PARTICIPANTS} participantes por sorteo.")
+
     participants: List[dict] = []
     seen_contacts: Set[str] = set()
     admin_count = 0
 
     for item in raw:
+        if not isinstance(item, dict):
+            raise AppError("Formato de participante invalido.")
         name = (item.get("name") or "").strip()
         raw_contact = item.get("contact")
         if raw_contact is None:
@@ -415,6 +556,8 @@ def validate_participants(raw: List[dict], channel: str) -> List[dict]:
 
         if not name:
             raise AppError("Cada participante necesita un nombre.")
+        if len(name) > MAX_NAME_LENGTH:
+            raise AppError(f"El nombre '{name[:20]}...' supera el maximo de {MAX_NAME_LENGTH} caracteres.")
         if contact in seen_contacts:
             if channel == "email":
                 raise AppError(f"Email duplicado: {contact}")
@@ -433,8 +576,13 @@ def validate_participants(raw: List[dict], channel: str) -> List[dict]:
 
 
 def validate_exclusions(raw: List[dict], allowed_contacts: Set[str], channel: str) -> List[Tuple[str, str]]:
+    if not isinstance(raw, list):
+        return []
     exclusions: List[Tuple[str, str]] = []
+    seen_pairs: Set[Tuple[str, str]] = set()
     for item in raw:
+        if not isinstance(item, dict):
+            continue
         giver_raw = (item.get("from") or "").strip()
         receiver_raw = (item.get("to") or "").strip()
         giver = normalize_contact(giver_raw, channel) if giver_raw else ""
@@ -446,7 +594,11 @@ def validate_exclusions(raw: List[dict], allowed_contacts: Set[str], channel: st
         if giver == receiver:
             # No hace falta agregar la exclusion a si mismo: ya esta prohibido.
             continue
-        exclusions.append((giver, receiver))
+        pair = (giver, receiver)
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        exclusions.append(pair)
     return exclusions
 
 
@@ -478,10 +630,16 @@ def find_assignments(
 
     # Ordenamos por menor cantidad de opciones para acelerar el backtracking.
     order = sorted(emails, key=lambda g: len(options[g]))
+    max_nodes_per_attempt = 2000
 
-    def backtrack(index: int, used: Set[str], mapping: Dict[str, str]) -> Optional[Dict[str, str]]:
+    def backtrack(
+        index: int, used: Set[str], mapping: Dict[str, str], budget: List[int]
+    ) -> Optional[Dict[str, str]]:
         if index == len(order):
             return mapping
+        if budget[0] <= 0:
+            return None
+        budget[0] -= 1
 
         giver = order[index]
         candidates = [r for r in options[giver] if r not in used]
@@ -490,26 +648,26 @@ def find_assignments(
         for receiver in candidates:
             mapping[giver] = receiver
             used.add(receiver)
-            result = backtrack(index + 1, used, mapping)
+            result = backtrack(index + 1, used, mapping, budget)
             if result:
                 return result
             used.remove(receiver)
             mapping.pop(giver, None)
         return None
 
-    for _ in range(400):
-        assignment = backtrack(0, set(), {})
+    for _ in range(25):
+        budget = [max_nodes_per_attempt]
+        assignment = backtrack(0, set(), {}, budget)
         if assignment:
             return assignment, None
+        # If the full search tree was exhausted without hitting the node cap, no valid matching exists.
+        if budget[0] > 0:
+            break
         random.shuffle(order)
 
     return None, "No se pudo encontrar un sorteo valido con las restricciones dadas."
 
 
-def resolve_logo_source(prefer_inline: bool = True) -> Tuple[str, Optional[dict]]:
-    logo_small = "sorty_logo_small.png"
-    logo_large = "sorty_logo.png"
-    logo_path = os.path.join(app.static_folder, logo_small)
 def ensure_email_tracking_table() -> bool:
     try:
         inspector = inspect(db.engine)
@@ -713,7 +871,8 @@ def poll_bounces_for_draw(sorteo_id: int) -> dict:
 
 
 def schedule_bounce_polls(sorteo_id: int) -> None:
-    if not imap_configured():
+    # Background threading timers do not run in Vercel serverless functions.
+    if os.getenv("VERCEL") or not imap_configured():
         return
     delays = [5 * 60, 2 * 60 * 60]
     for delay in delays:
@@ -900,9 +1059,25 @@ def whatsapp_templates_enabled() -> bool:
     return value not in {"0", "false", "no", "off"}
 
 
+def sanitize_whatsapp_template_param(
+    value: Optional[str],
+    default: str = "-",
+    max_length: int = 500,
+) -> str:
+    """Sanitize WhatsApp template parameters for Meta Cloud API (avoids error 132018)."""
+    raw = str(value or "")
+    # Meta rejects newlines, tabs, control chars, and more than 4 consecutive spaces.
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", raw)
+    cleaned = re.sub(r" {2,}", " ", cleaned).strip()
+    if not cleaned:
+        return default
+    if max_length > 0 and len(cleaned) > max_length:
+        cleaned = cleaned[: max_length - 1].rstrip() + "…"
+    return cleaned
+
+
 def template_value(value: Optional[str], default: str = "-") -> str:
-    cleaned = (value or "").strip()
-    return cleaned or default
+    return sanitize_whatsapp_template_param(value, default=default)
 
 
 def build_template_body_parameters(order: str, context: Dict[str, str]) -> List[str]:
@@ -941,6 +1116,13 @@ def api_key_fingerprint(api_key: str) -> str:
     return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
 
 
+def mask_phone_for_log(contact: str) -> str:
+    digits = phone_to_wa_id(contact)
+    if len(digits) <= 4:
+        return "***"
+    return f"{digits[:3]}***{digits[-4:]}"
+
+
 def log_template_diagnostic(
     phone_number_id: str,
     api_key: str,
@@ -963,15 +1145,16 @@ def log_template_diagnostic(
         "template": template_name,
         "lang": language_code,
         "body_order": body_order,
-        "to": phone_to_wa_id(to_contact),
-        "body_parameters": body_parameters,
+        "to": mask_phone_for_log(to_contact),
+        "body_param_count": len(body_parameters),
+        "body_param_lengths": [len(str(p)) for p in body_parameters],
     }
     if button_index is not None:
         diagnostic["button_index"] = button_index
     if button_value_source is not None:
         diagnostic["button_value_source"] = button_value_source
     if button_url_parameter is not None:
-        diagnostic["button_url_parameter"] = button_url_parameter
+        diagnostic["has_button_url_param"] = True
     app.logger.info("KAPSO_TEMPLATE_DIAGNOSTIC %s", json.dumps(diagnostic, ensure_ascii=False))
 
 
@@ -1074,6 +1257,8 @@ def build_whatsapp_template_send_plan(
     admin_body_order: str,
     admin_button_index: str,
     admin_button_value_source: str,
+    only_contacts: Optional[Set[str]] = None,
+    include_admin: bool = True,
 ) -> List[dict]:
     shared_context = {
         "budget": template_value(meta.get("budget")),
@@ -1102,14 +1287,15 @@ def build_whatsapp_template_send_plan(
         allowed_keys=allowed_template_keys,
         env_name="KAPSO_TEMPLATE_PARTICIPANT_BODY_ORDER",
     )
-    validate_template_body_order(
-        admin_body_order,
-        allowed_keys=allowed_template_keys,
-        env_name="KAPSO_TEMPLATE_ADMIN_BODY_ORDER",
-    )
+    if include_admin:
+        validate_template_body_order(
+            admin_body_order,
+            allowed_keys=allowed_template_keys,
+            env_name="KAPSO_TEMPLATE_ADMIN_BODY_ORDER",
+        )
 
     admin_button_parameter = None
-    if admin_button_index:
+    if include_admin and admin_button_index:
         if admin_button_value_source == "code":
             raw_code = (meta.get("code") or "").strip()
             if not raw_code:
@@ -1141,31 +1327,13 @@ def build_whatsapp_template_send_plan(
                 )
             admin_button_parameter = raw_env_button_value
 
+    only_contacts_norm = {normalize_whatsapp(c) for c in only_contacts} if only_contacts else None
     send_plan: List[dict] = []
 
-    admin_context = {
-        **shared_context,
-        "receiver_name": "-",
-        "receiver_contact": "-",
-        "giver_name": template_value(admin.get("name")),
-    }
-    admin_body_parameters = build_template_body_parameters(admin_body_order, admin_context)
-    send_plan.append(
-        {
-            "role": "admin",
-            "recipient_name": admin["name"],
-            "to_contact": admin["email"],
-            "template_name": admin_template_name,
-            "language_code": admin_language,
-            "body_order": admin_body_order,
-            "body_parameters": admin_body_parameters,
-            "button_index": admin_button_index or None,
-            "button_value_source": admin_button_value_source if admin_button_index else None,
-            "button_url_parameter": template_value(admin_button_parameter) if admin_button_parameter is not None else None,
-        }
-    )
-
+    # Send participants FIRST so Admin never receives "Asignaciones completas" before participants.
     for giver in participants:
+        if only_contacts_norm and normalize_whatsapp(giver["email"]) not in only_contacts_norm:
+            continue
         receiver_email = assignments.get(giver["email"])
         receiver = by_email.get(receiver_email or "")
         if not receiver:
@@ -1186,6 +1354,7 @@ def build_whatsapp_template_send_plan(
         send_plan.append(
             {
                 "role": "participant",
+                "participant_id": giver.get("id"),
                 "recipient_name": giver["name"],
                 "to_contact": giver["email"],
                 "template_name": participant_template_name,
@@ -1198,7 +1367,61 @@ def build_whatsapp_template_send_plan(
             }
         )
 
+    if include_admin:
+        admin_context = {
+            **shared_context,
+            "receiver_name": "-",
+            "receiver_contact": "-",
+            "giver_name": template_value(admin.get("name")),
+        }
+        admin_body_parameters = build_template_body_parameters(admin_body_order, admin_context)
+        send_plan.append(
+            {
+                "role": "admin",
+                "participant_id": None,
+                "recipient_name": admin["name"],
+                "to_contact": admin["email"],
+                "template_name": admin_template_name,
+                "language_code": admin_language,
+                "body_order": admin_body_order,
+                "body_parameters": admin_body_parameters,
+                "button_index": admin_button_index or None,
+                "button_value_source": admin_button_value_source if admin_button_index else None,
+                "button_url_parameter": template_value(admin_button_parameter) if admin_button_parameter is not None else None,
+            }
+        )
+
     return send_plan
+
+
+def persist_delivery_statuses(sorteo_id: Optional[int], status_updates: List[dict]) -> None:
+    if not sorteo_id or not status_updates or not ensure_email_tracking_table():
+        return
+    try:
+        now = utcnow()
+        for update in status_updates:
+            pid = update.get("participant_id")
+            if not pid:
+                continue
+            error_text = (update.get("error") or "")[:255] or None
+            record = EmailEnvio.query.filter_by(sorteo_id=sorteo_id, participant_id=pid).first()
+            if record:
+                record.status = update["status"]
+                record.error = error_text
+                record.updated_at = now
+            else:
+                db.session.add(
+                    EmailEnvio(
+                        sorteo_id=sorteo_id,
+                        participant_id=pid,
+                        status=update["status"],
+                        error=error_text,
+                        updated_at=now,
+                    )
+                )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
 
 
 def dispatch_emails(
@@ -1316,35 +1539,41 @@ def dispatch_emails(
         raise AppError("Faltan credenciales SMTP: define SMTP_USER y SMTP_PASS.")
 
     context = ssl.create_default_context()
-    with smtplib.SMTP(host, port, timeout=30) as server:
-        server.starttls(context=context)
-        server.login(user, password)
-        for entry in messages:
-            msg = entry["msg"]
-            status = "sent"
-            error = None
-            try:
-                refused = server.send_message(msg)
-                if refused:
-                    info = refused.get(entry["email"])
+    admin_sent = False
+    admin_error = None
+    participant_messages = [entry for entry in messages if entry["kind"] == "participant"]
+    admin_messages = [entry for entry in messages if entry["kind"] == "admin"]
+
+    try:
+        with smtplib.SMTP(host, port, timeout=30) as server:
+            server.starttls(context=context)
+            server.login(user, password)
+
+            for entry in participant_messages:
+                msg = entry["msg"]
+                status = "sent"
+                error = None
+                try:
+                    refused = server.send_message(msg)
+                    if refused:
+                        info = refused.get(entry["email"])
+                        if info:
+                            status = "error"
+                            error = format_smtp_error(info[0], info[1])
+                        else:
+                            status = "error"
+                            error = "Destinatario rechazado."
+                except smtplib.SMTPRecipientsRefused as exc:
+                    info = exc.recipients.get(entry["email"])
+                    status = "error"
                     if info:
-                        status = "error"
                         error = format_smtp_error(info[0], info[1])
                     else:
-                        status = "error"
                         error = "Destinatario rechazado."
-            except smtplib.SMTPRecipientsRefused as exc:
-                info = exc.recipients.get(entry["email"])
-                status = "error"
-                if info:
-                    error = format_smtp_error(info[0], info[1])
-                else:
-                    error = "Destinatario rechazado."
-            except smtplib.SMTPException as exc:
-                status = "error"
-                error = str(exc)
+                except smtplib.SMTPException as exc:
+                    status = "error"
+                    error = str(exc)
 
-            if entry["kind"] == "participant":
                 participant_results.append(
                     {
                         "email": entry["email"],
@@ -1366,38 +1595,42 @@ def dispatch_emails(
                         }
                     )
 
+            # Only send Admin email if at least one participant succeeded (or if there were no participant targets).
+            if admin_messages and (participant_sent > 0 or participant_total == 0):
+                for entry in admin_messages:
+                    try:
+                        refused = server.send_message(entry["msg"])
+                        if refused:
+                            info = refused.get(entry["email"])
+                            admin_error = format_smtp_error(info[0], info[1]) if info else "Destinatario rechazado."
+                        else:
+                            admin_sent = True
+                    except smtplib.SMTPRecipientsRefused as exc:
+                        info = exc.recipients.get(entry["email"])
+                        admin_error = format_smtp_error(info[0], info[1]) if info else "Destinatario rechazado."
+                    except smtplib.SMTPException as exc:
+                        admin_error = str(exc)
+    except (smtplib.SMTPException, OSError) as exc:
+        raise AppError(
+            f"No se pudo conectar o autenticar con el servidor de correo. {exc}",
+            code="SMTP_CONNECTION_ERROR",
+            hint="Verifica las credenciales SMTP y vuelve a intentarlo.",
+            source="smtp",
+        ) from exc
+
     if tracking_enabled and status_updates:
-        try:
-            for update in status_updates:
-                record = EmailEnvio.query.filter_by(
-                    sorteo_id=sorteo_id, participant_id=update["participant_id"]
-                ).first()
-                if record:
-                    record.status = update["status"]
-                    record.error = update["error"]
-                    record.updated_at = datetime.utcnow()
-                else:
-                    db.session.add(
-                        EmailEnvio(
-                            sorteo_id=sorteo_id,
-                            participant_id=update["participant_id"],
-                            status=update["status"],
-                            error=update["error"],
-                            updated_at=datetime.utcnow(),
-                        )
-                    )
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
+        persist_delivery_statuses(sorteo_id, status_updates)
 
     error_list = [r for r in participant_results if r["status"] == "error"]
     return {
         "mode": mode,
-        "sent": True,
-        "emails": len(messages),
+        "sent": participant_sent > 0,
+        "emails": participant_sent + (1 if admin_sent else 0),
         "participant_total": participant_total,
         "participant_sent": participant_sent,
         "participant_error": participant_error,
+        "admin_sent": admin_sent,
+        "admin_error": admin_error,
         "results": participant_results,
         "errors": error_list,
     }
@@ -1410,13 +1643,19 @@ def dispatch_whatsapp_messages(
     exclusions: List[Tuple[str, str]],
     mode_override: Optional[str] = None,
     admin_link: Optional[str] = None,
+    sorteo_id: Optional[int] = None,
+    only_contacts: Optional[Set[str]] = None,
+    include_admin: bool = True,
 ) -> Dict[str, object]:
     mode = (mode_override or os.getenv("WHATSAPP_MODE", "kapso")).lower()
     admin = next(p for p in participants if p["is_admin"])
     by_email = {p["email"]: p for p in participants}
+    only_contacts_norm = {normalize_whatsapp(c) for c in only_contacts} if only_contacts else None
 
-    outbound: List[Tuple[str, str, str]] = []
+    outbound_participants: List[dict] = []
     for giver in participants:
+        if only_contacts_norm and normalize_whatsapp(giver["email"]) not in only_contacts_norm:
+            continue
         receiver = by_email[assignments[giver["email"]]]
         participant_text = build_participant_whatsapp_text(
             giver=giver,
@@ -1424,21 +1663,66 @@ def dispatch_whatsapp_messages(
             meta=meta,
             admin_contact=admin["name"],
         )
-        outbound.append((giver["email"], giver["name"], participant_text))
+        outbound_participants.append(
+            {
+                "role": "participant",
+                "participant_id": giver.get("id"),
+                "recipient_name": giver["name"],
+                "to_contact": giver["email"],
+                "text": participant_text,
+            }
+        )
 
-    admin_text = build_admin_whatsapp_text(
-        admin_name=admin["name"],
-        code=meta.get("code"),
-        admin_link=admin_link,
+    admin_text_item = (
+        {
+            "role": "admin",
+            "participant_id": None,
+            "recipient_name": admin["name"],
+            "to_contact": admin["email"],
+            "text": build_admin_whatsapp_text(
+                admin_name=admin["name"],
+                code=meta.get("code"),
+                admin_link=admin_link,
+            ),
+        }
+        if include_admin
+        else None
     )
-    outbound.append((admin["email"], admin["name"], admin_text))
 
     if mode == "console":
-        for to_contact, to_name, text in outbound:
+        participant_results: List[dict] = []
+        for entry in outbound_participants:
             print("\n" + "-" * 60)
-            print(f"To: {to_name} <{to_contact}>")
-            print(text)
-        return {"mode": mode, "sent": False, "emails": len(outbound)}
+            print(f"To: {entry['recipient_name']} <{entry['to_contact']}>")
+            print(entry["text"])
+            participant_results.append(
+                {
+                    "email": entry["to_contact"],
+                    "contact": entry["to_contact"],
+                    "name": entry["recipient_name"],
+                    "participant_id": entry["participant_id"],
+                    "status": "sent",
+                    "error": None,
+                }
+            )
+        if admin_text_item:
+            print("\n" + "-" * 60)
+            print(f"To: {admin_text_item['recipient_name']} <{admin_text_item['to_contact']}>")
+            print(admin_text_item["text"])
+        total = len(outbound_participants)
+        return {
+            "mode": mode,
+            "sent": False,
+            "emails": total + (1 if admin_text_item else 0),
+            "participant_total": total,
+            "participant_sent": total,
+            "participant_error": 0,
+            "admin_sent": bool(admin_text_item),
+            "admin_error": None,
+            "results": participant_results,
+            "errors": [],
+            "transport": "console",
+        }
 
     if mode != "kapso":
         raise AppError("WHATSAPP_MODE desconocido: usa kapso o console.")
@@ -1450,8 +1734,10 @@ def dispatch_whatsapp_messages(
     if not phone_number_id:
         raise AppError("Falta KAPSO_PHONE_NUMBER_ID para enviar por WhatsApp.")
     base_url = (os.getenv("KAPSO_BASE_URL") or "https://api.kapso.ai/meta/whatsapp/v24.0").rstrip("/")
+    tracking_enabled = bool(sorteo_id) and ensure_email_tracking_table()
 
-    if whatsapp_templates_enabled():
+    use_templates = whatsapp_templates_enabled()
+    if use_templates:
         default_language = (os.getenv("KAPSO_TEMPLATE_LANGUAGE") or "es_AR").strip()
         participant_template_name = (os.getenv("KAPSO_TEMPLATE_PARTICIPANT_NAME") or "amigo_invisible_confirmacion").strip()
         admin_template_name = (os.getenv("KAPSO_TEMPLATE_ADMIN_NAME") or "amigo_invisible_resultados").strip()
@@ -1467,13 +1753,13 @@ def dispatch_whatsapp_messages(
 
         if not participant_template_name:
             raise AppError("Falta KAPSO_TEMPLATE_PARTICIPANT_NAME.")
-        if not admin_template_name:
+        if include_admin and not admin_template_name:
             raise AppError("Falta KAPSO_TEMPLATE_ADMIN_NAME.")
-        if not participant_language or not admin_language:
+        if not participant_language or (include_admin and not admin_language):
             raise AppError("Falta idioma de template. Define KAPSO_TEMPLATE_LANGUAGE (ej. es_AR).")
-        if admin_button_index and not admin_button_index.isdigit():
+        if include_admin and admin_button_index and not admin_button_index.isdigit():
             raise AppError("KAPSO_TEMPLATE_ADMIN_BUTTON_INDEX debe ser numerico (ej. 0).")
-        if admin_button_value_source not in {"draw_link", "code", "env"}:
+        if include_admin and admin_button_value_source not in {"draw_link", "code", "env"}:
             raise AppError("KAPSO_TEMPLATE_ADMIN_BUTTON_VALUE_SOURCE invalido. Usa draw_link, code o env.")
 
         send_plan = build_whatsapp_template_send_plan(
@@ -1491,25 +1777,43 @@ def dispatch_whatsapp_messages(
             admin_body_order=admin_body_order,
             admin_button_index=admin_button_index,
             admin_button_value_source=admin_button_value_source,
+            only_contacts=only_contacts_norm,
+            include_admin=include_admin,
         )
+        participant_plan = [item for item in send_plan if item["role"] == "participant"]
+        admin_plan = [item for item in send_plan if item["role"] == "admin"]
+        transport = "kapso-template"
+    else:
+        participant_plan = outbound_participants
+        admin_plan = [admin_text_item] if admin_text_item else []
+        transport = "kapso-text"
 
-        sent_count = 0
-        for item in send_plan:
-            log_template_diagnostic(
-                phone_number_id=phone_number_id,
-                api_key=api_key,
-                base_url=base_url,
-                role=item["role"],
-                template_name=item["template_name"],
-                language_code=item["language_code"],
-                body_order=item["body_order"],
-                to_contact=item["to_contact"],
-                body_parameters=item["body_parameters"],
-                button_index=item.get("button_index"),
-                button_value_source=item.get("button_value_source"),
-                button_url_parameter=item.get("button_url_parameter"),
-            )
-            try:
+    participant_results: List[dict] = []
+    status_updates: List[dict] = []
+    participant_total = len(participant_plan)
+    participant_sent = 0
+    participant_error = 0
+    first_app_error: Optional[AppError] = None
+
+    for item in participant_plan:
+        status = "sent"
+        error_msg = None
+        try:
+            if use_templates:
+                log_template_diagnostic(
+                    phone_number_id=phone_number_id,
+                    api_key=api_key,
+                    base_url=base_url,
+                    role=item["role"],
+                    template_name=item["template_name"],
+                    language_code=item["language_code"],
+                    body_order=item["body_order"],
+                    to_contact=item["to_contact"],
+                    body_parameters=item["body_parameters"],
+                    button_index=item.get("button_index"),
+                    button_value_source=item.get("button_value_source"),
+                    button_url_parameter=item.get("button_url_parameter"),
+                )
                 kapso_send_template(
                     phone_number_id=phone_number_id,
                     api_key=api_key,
@@ -1520,37 +1824,146 @@ def dispatch_whatsapp_messages(
                     button_url_parameter=item.get("button_url_parameter"),
                     button_index=item.get("button_index") or "0",
                 )
-            except AppError as exc:
-                if item["role"] == "admin":
-                    raise AppError(
-                        f"Fallo envio WhatsApp al Administrador '{item['recipient_name']}' ({item['to_contact']}). {exc.message}",
-                        code=exc.code,
-                        hint=exc.hint,
-                        source=exc.source,
-                    ) from exc
-                raise AppError(
+            else:
+                kapso_send_text(
+                    phone_number_id=phone_number_id,
+                    api_key=api_key,
+                    to_contact=item["to_contact"],
+                    body=item["text"],
+                )
+            participant_sent += 1
+        except AppError as exc:
+            status = "error"
+            error_msg = exc.message
+            participant_error += 1
+            if first_app_error is None:
+                first_app_error = AppError(
                     f"Fallo envio WhatsApp a participante '{item['recipient_name']}' ({item['to_contact']}). {exc.message}",
                     code=exc.code,
                     hint=exc.hint,
                     source=exc.source,
-                ) from exc
-            sent_count += 1
-        return {"mode": mode, "sent": True, "emails": sent_count, "transport": "kapso-template"}
+                )
+        except Exception as exc:
+            status = "error"
+            error_msg = str(exc) or "Error inesperado al enviar WhatsApp."
+            participant_error += 1
+            if first_app_error is None:
+                first_app_error = AppError(
+                    f"Fallo envio WhatsApp a participante '{item['recipient_name']}' ({item['to_contact']}). {error_msg}",
+                    source="kapso",
+                )
 
-    sent_count = 0
-    for to_contact, to_name, text in outbound:
+        participant_results.append(
+            {
+                "email": item["to_contact"],
+                "contact": item["to_contact"],
+                "name": item["recipient_name"],
+                "participant_id": item.get("participant_id"),
+                "status": status,
+                "error": error_msg,
+            }
+        )
+        if tracking_enabled and item.get("participant_id"):
+            status_updates.append(
+                {
+                    "participant_id": item["participant_id"],
+                    "status": status,
+                    "error": error_msg,
+                }
+            )
+
+    if tracking_enabled and status_updates:
+        persist_delivery_statuses(sorteo_id, status_updates)
+
+    # If 0 participants received a message, DO NOT send the Admin "Asignaciones completas" message.
+    if participant_total > 0 and participant_sent == 0:
+        if only_contacts_norm:
+            error_list = [r for r in participant_results if r["status"] == "error"]
+            return {
+                "mode": mode,
+                "sent": False,
+                "emails": 0,
+                "participant_total": participant_total,
+                "participant_sent": 0,
+                "participant_error": participant_error,
+                "admin_sent": False,
+                "admin_error": None,
+                "results": participant_results,
+                "errors": error_list,
+                "transport": transport,
+            }
+        raise first_app_error or AppError(
+            "No se pudo enviar ningun mensaje de WhatsApp a los participantes.",
+            code="WHATSAPP_ALL_FAILED",
+            source="kapso",
+        )
+
+    admin_sent = False
+    admin_error = None
+    for item in admin_plan:
         try:
-            kapso_send_text(phone_number_id=phone_number_id, api_key=api_key, to_contact=to_contact, body=text)
+            if use_templates:
+                log_template_diagnostic(
+                    phone_number_id=phone_number_id,
+                    api_key=api_key,
+                    base_url=base_url,
+                    role=item["role"],
+                    template_name=item["template_name"],
+                    language_code=item["language_code"],
+                    body_order=item["body_order"],
+                    to_contact=item["to_contact"],
+                    body_parameters=item["body_parameters"],
+                    button_index=item.get("button_index"),
+                    button_value_source=item.get("button_value_source"),
+                    button_url_parameter=item.get("button_url_parameter"),
+                )
+                kapso_send_template(
+                    phone_number_id=phone_number_id,
+                    api_key=api_key,
+                    to_contact=item["to_contact"],
+                    template_name=item["template_name"],
+                    language_code=item["language_code"],
+                    body_parameters=item["body_parameters"],
+                    button_url_parameter=item.get("button_url_parameter"),
+                    button_index=item.get("button_index") or "0",
+                )
+            else:
+                kapso_send_text(
+                    phone_number_id=phone_number_id,
+                    api_key=api_key,
+                    to_contact=item["to_contact"],
+                    body=item["text"],
+                )
+            admin_sent = True
         except AppError as exc:
-            raise AppError(
-                f"Fallo envio WhatsApp a '{to_name}' ({to_contact}). {exc.message}",
-                code=exc.code,
-                hint=exc.hint,
-                source=exc.source,
-            ) from exc
-        sent_count += 1
+            admin_error = exc.message
+            app.logger.warning(
+                "WHATSAPP_ADMIN_SEND_FAILED code=%s error=%s",
+                meta.get("code"),
+                exc.message,
+            )
+        except Exception as exc:
+            admin_error = str(exc) or "Error inesperado al enviar al Administrador."
+            app.logger.warning(
+                "WHATSAPP_ADMIN_SEND_FAILED code=%s error=%s",
+                meta.get("code"),
+                admin_error,
+            )
 
-    return {"mode": mode, "sent": True, "emails": sent_count, "transport": "kapso-text"}
+    error_list = [r for r in participant_results if r["status"] == "error"]
+    return {
+        "mode": mode,
+        "sent": participant_sent > 0,
+        "emails": participant_sent + (1 if admin_sent else 0),
+        "participant_total": participant_total,
+        "participant_sent": participant_sent,
+        "participant_error": participant_error,
+        "admin_sent": admin_sent,
+        "admin_error": admin_error,
+        "results": participant_results,
+        "errors": error_list,
+        "transport": transport,
+    }
 
 
 def send_simple_email(
@@ -1593,34 +2006,14 @@ def send_simple_email(
         raise AppError("Faltan credenciales SMTP: define SMTP_USER y SMTP_PASS.")
 
     context = ssl.create_default_context()
-    with smtplib.SMTP(host, port, timeout=30) as server:
-        server.starttls(context=context)
-        server.login(user, password)
-        server.send_message(msg)
+    try:
+        with smtplib.SMTP(host, port, timeout=30) as server:
+            server.starttls(context=context)
+            server.login(user, password)
+            server.send_message(msg)
+    except (smtplib.SMTPException, OSError) as exc:
+        raise AppError(f"No se pudo enviar el correo de aviso. {exc}", source="smtp") from exc
 
-    return {"mode": mode, "sent": True, "emails": 1}
-
-
-def send_simple_whatsapp(to_contact: str, text_body: str, mode_override: Optional[str] = None) -> Dict[str, object]:
-    mode = (mode_override or os.getenv("WHATSAPP_MODE", "kapso")).lower()
-
-    if mode == "console":
-        print("\n" + "-" * 60)
-        print(f"To: {to_contact}")
-        print(text_body)
-        return {"mode": mode, "sent": False, "emails": 1}
-
-    if mode != "kapso":
-        raise AppError("WHATSAPP_MODE desconocido: usa kapso o console.")
-
-    api_key = (os.getenv("KAPSO_API_KEY") or "").strip()
-    phone_number_id = (os.getenv("KAPSO_PHONE_NUMBER_ID") or DEFAULT_KAPSO_PHONE_NUMBER_ID).strip()
-    if not api_key:
-        raise AppError("Falta KAPSO_API_KEY para enviar por WhatsApp.")
-    if not phone_number_id:
-        raise AppError("Falta KAPSO_PHONE_NUMBER_ID para enviar por WhatsApp.")
-
-    kapso_send_text(phone_number_id=phone_number_id, api_key=api_key, to_contact=to_contact, body=text_body)
     return {"mode": mode, "sent": True, "emails": 1}
 
 
@@ -1637,8 +2030,6 @@ def dispatch_notifications(
     include_admin: bool = True,
 ) -> Dict[str, object]:
     if channel == "whatsapp":
-        if only_emails or not include_admin:
-            raise AppError("El reenvio individual solo aplica al canal email.")
         return dispatch_whatsapp_messages(
             participants=participants,
             assignments=assignments,
@@ -1646,6 +2037,9 @@ def dispatch_notifications(
             exclusions=exclusions,
             mode_override=mode_override,
             admin_link=admin_link,
+            sorteo_id=sorteo_id,
+            only_contacts=only_emails,
+            include_admin=include_admin,
         )
 
     return dispatch_emails(
@@ -1695,7 +2089,7 @@ def load_draw_data(code: str) -> Tuple[Sorteo, dict]:
     if not sorteo:
         raise AppError("Sorteo no encontrado.")
 
-    channel = infer_channel_from_contact(sorteo.admin_contact)
+    channel = sorteo.channel or infer_channel_from_contact(sorteo.admin_contact)
     participants = []
     for p in sorteo.participantes:
         participants.append(
@@ -1732,6 +2126,9 @@ def load_draw_data(code: str) -> Tuple[Sorteo, dict]:
         "code": sorteo.code,
         "name": sorteo.nombre,
         "channel": channel,
+        "budget": sorteo.budget or "",
+        "deadline": sorteo.deadline or "",
+        "note": sorteo.note or "",
         "email_admin": sorteo.admin_contact,
         "admin_contact": sorteo.admin_contact,
         "participants": participants,
@@ -1756,7 +2153,7 @@ def load_draw_data(code: str) -> Tuple[Sorteo, dict]:
 
 
 def update_participant_contact(sorteo: Sorteo, participant_id: int, new_contact: str, notify_previous: bool) -> dict:
-    draw_channel = infer_channel_from_contact(sorteo.admin_contact)
+    draw_channel = sorteo.channel or infer_channel_from_contact(sorteo.admin_contact)
     new_contact_norm = normalize_contact(new_contact, draw_channel)
 
     participant = next((p for p in sorteo.participantes if p.id == participant_id), None)
@@ -1787,26 +2184,39 @@ def update_participant_contact(sorteo: Sorteo, participant_id: int, new_contact:
         db.session.rollback()
 
     notified = False
+    notify_error = None
     if notify_previous and old_contact.lower() != new_contact_norm.lower() and draw_channel == "email":
-        admin_contact = f"{sorteo.nombre} ({sorteo.admin_contact})"
+        admin_participant = next(
+            (p for p in sorteo.participantes if p.email.lower() == sorteo.admin_contact.lower()), None
+        )
+        admin_label = (
+            f"{admin_participant.nombre} ({sorteo.admin_contact})"
+            if admin_participant
+            else sorteo.admin_contact
+        )
+        safe_sorteo_name = html_escape(sorteo.nombre)
+        safe_admin_label = html_escape(admin_label)
         subject = "Correccion de correo - Sorty"
         text_body = (
             f"Hola,\n\n"
             f"Se registró una corrección de correo para el sorteo '{sorteo.nombre}'.\n"
-            f"Por favor, desestima el correo anterior enviado a esta dirección.\n"
-            f"Si necesitas ayuda, contacta a {admin_contact}.\n"
+            f"Por favor, desestimá el correo anterior enviado a esta dirección.\n"
+            f"Si necesitás ayuda, contactá a {admin_label}.\n"
         )
         html_body = (
             "<!doctype html><html><body style=\"font-family:'Segoe UI', Arial, sans-serif; background:#f6f8fb; padding:24px; color:#1d2433;\">"
             f"<div style='max-width:520px; margin:0 auto; background:#ffffff; border-radius:12px; padding:20px; box-shadow:0 10px 30px rgba(0,0,0,0.08);'>"
-            f"<h2 style='margin:0 0 12px; font-size:22px; color:#111827;'>Correccion de correo</h2>"
-            f"<p style='margin:8px 0; font-size:15px;'>El Administrador ajustó la dirección del sorteo <strong>{sorteo.nombre}</strong>.</p>"
-            f"<p style='margin:8px 0; font-size:15px;'>Por favor desestima el correo anterior enviado a esta dirección.</p>"
-            f"<p style='margin:14px 0; font-size:14px; color:#4b5563;'>Si necesitas algo, contacta a {admin_contact}.</p>"
+            f"<h2 style='margin:0 0 12px; font-size:22px; color:#111827;'>Corrección de correo</h2>"
+            f"<p style='margin:8px 0; font-size:15px;'>El Administrador ajustó la dirección del sorteo <strong>{safe_sorteo_name}</strong>.</p>"
+            f"<p style='margin:8px 0; font-size:15px;'>Por favor desestimá el correo anterior enviado a esta dirección.</p>"
+            f"<p style='margin:14px 0; font-size:14px; color:#4b5563;'>Si necesitás algo, contactá a {safe_admin_label}.</p>"
             f"</div></body></html>"
         )
-        send_simple_email(old_contact, participant.nombre, subject, text_body, html_body)
-        notified = True
+        try:
+            send_simple_email(old_contact, participant.nombre, subject, text_body, html_body)
+            notified = True
+        except AppError as exc:
+            notify_error = exc.message
 
     return {
         "id": participant.id,
@@ -1815,6 +2225,7 @@ def update_participant_contact(sorteo: Sorteo, participant_id: int, new_contact:
         "contact": participant.email,
         "is_admin": participant.email.lower() == sorteo.admin_contact.lower(),
         "notified_previous": notified,
+        "notify_error": notify_error,
         "admin_email_updated": admin_contact_updated,
         "admin_contact_updated": admin_contact_updated,
     }
@@ -1825,12 +2236,22 @@ def save_draw_to_db(
     exclusions: List[Tuple[str, str]],
     assignments: Dict[str, str],
     meta: dict,
+    channel: Optional[str] = None,
 ) -> Sorteo:
     """Persist the draw, participants, exclusions and assignments."""
     admin = meta.get("admin") or next(p for p in participants if p["is_admin"])
     name = (meta.get("name") or "").strip() or f"Sorteo de {admin['name']}"
+    resolved_channel = channel or infer_channel_from_contact(admin["email"])
 
-    sorteo = Sorteo(nombre=name, admin_contact=admin["email"], estado="finalizado")
+    sorteo = Sorteo(
+        nombre=name,
+        admin_contact=admin["email"],
+        channel=resolved_channel,
+        budget=(meta.get("budget") or "").strip() or None,
+        deadline=(meta.get("deadline") or "").strip() or None,
+        note=(meta.get("note") or "").strip() or None,
+        estado="finalizado",
+    )
     db.session.add(sorteo)
 
     by_email: Dict[str, Participante] = {}
@@ -1879,29 +2300,103 @@ def assignment_for_client(assignments: Dict[str, str], participants: List[dict])
     return rendered
 
 
+def resolve_og_image_url(base: str) -> str:
+    og_path = os.path.join(app.static_folder, "og-sorty.png")
+    if os.path.isfile(og_path):
+        return f"{base}/static/og-sorty.png"
+    return f"{base}/static/sorty_logo.png"
+
+
 @app.route("/", methods=["GET"])
 def landing():
     base = resolve_public_base_url()
     return render_template(
         "landing.html",
         canonical_url=f"{base}/",
+        es_url=f"{base}/",
+        en_url=f"{base}/en",
         app_url=f"{base}/app",
-        og_image_url=f"{base}/static/sorty_logo.png",
+        app_whatsapp_url=f"{base}/app?channel=whatsapp",
+        whatsapp_page_url=f"{base}/amigo-invisible-whatsapp",
+        faq_url=f"{base}/preguntas",
+        og_image_url=resolve_og_image_url(base),
+    )
+
+
+@app.route("/en", methods=["GET"])
+def landing_en():
+    base = resolve_public_base_url()
+    return render_template(
+        "landing_en.html",
+        canonical_url=f"{base}/en",
+        es_url=f"{base}/",
+        en_url=f"{base}/en",
+        app_url=f"{base}/en/app",
+        app_whatsapp_url=f"{base}/en/app?channel=whatsapp",
+        og_image_url=resolve_og_image_url(base),
+    )
+
+
+@app.route("/amigo-invisible-whatsapp", methods=["GET"])
+def whatsapp_landing():
+    base = resolve_public_base_url()
+    return render_template(
+        "whatsapp_landing.html",
+        canonical_url=f"{base}/amigo-invisible-whatsapp",
+        home_url=f"{base}/",
+        app_url=f"{base}/app",
+        app_whatsapp_url=f"{base}/app?channel=whatsapp",
+        faq_url=f"{base}/preguntas",
+        en_url=f"{base}/en",
+        og_image_url=resolve_og_image_url(base),
+    )
+
+
+@app.route("/preguntas", methods=["GET"])
+@app.route("/faq", methods=["GET"])
+def faq_page():
+    base = resolve_public_base_url()
+    return render_template(
+        "faq.html",
+        canonical_url=f"{base}/preguntas",
+        home_url=f"{base}/",
+        app_url=f"{base}/app",
+        app_whatsapp_url=f"{base}/app?channel=whatsapp",
+        whatsapp_page_url=f"{base}/amigo-invisible-whatsapp",
+        en_url=f"{base}/en",
+        og_image_url=resolve_og_image_url(base),
+    )
+
+
+def _render_app_page(lang: str = "es"):
+    base = resolve_public_base_url()
+    email_mode = os.getenv("EMAIL_MODE", "smtp").lower()
+    whatsapp_mode = os.getenv("WHATSAPP_MODE", "kapso").lower()
+    raw_channel = (request.args.get("channel") or "").strip().lower()
+    initial_channel = raw_channel if raw_channel in DRAW_CHANNELS else "email"
+    canonical = f"{base}/en/app" if lang == "en" else f"{base}/app"
+    return render_template(
+        "index.html",
+        email_mode=email_mode,
+        whatsapp_mode=whatsapp_mode,
+        initial_channel=initial_channel,
+        initial_lang=lang,
+        canonical_url=canonical,
+        es_url=f"{base}/app",
+        en_url=f"{base}/en/app",
+        home_url=f"{base}/en" if lang == "en" else f"{base}/",
+        og_image_url=resolve_og_image_url(base),
     )
 
 
 @app.route("/app", methods=["GET"])
 def index():
-    base = resolve_public_base_url()
-    email_mode = os.getenv("EMAIL_MODE", "smtp").lower()
-    whatsapp_mode = os.getenv("WHATSAPP_MODE", "kapso").lower()
-    return render_template(
-        "index.html",
-        email_mode=email_mode,
-        whatsapp_mode=whatsapp_mode,
-        canonical_url=f"{base}/app",
-        og_image_url=f"{base}/static/sorty_logo.png",
-    )
+    return _render_app_page(lang="es")
+
+
+@app.route("/en/app", methods=["GET"])
+def index_en():
+    return _render_app_page(lang="en")
 
 
 @app.route("/robots.txt", methods=["GET"])
@@ -1922,32 +2417,77 @@ def robots_txt():
 @app.route("/sitemap.xml", methods=["GET"])
 def sitemap_xml():
     base = resolve_public_base_url()
-    today = datetime.utcnow().date().isoformat()
     entries = [
-        {"loc": f"{base}/", "changefreq": "weekly", "priority": "1.0"},
-        {"loc": f"{base}/app", "changefreq": "weekly", "priority": "0.9"},
+        {
+            "loc": f"{base}/",
+            "lastmod": SITE_LASTMOD,
+            "changefreq": "weekly",
+            "priority": "1.0",
+            "alternates": [("es", f"{base}/"), ("en", f"{base}/en"), ("x-default", f"{base}/")],
+        },
+        {
+            "loc": f"{base}/en",
+            "lastmod": SITE_LASTMOD,
+            "changefreq": "weekly",
+            "priority": "0.9",
+            "alternates": [("es", f"{base}/"), ("en", f"{base}/en"), ("x-default", f"{base}/")],
+        },
+        {
+            "loc": f"{base}/amigo-invisible-whatsapp",
+            "lastmod": SITE_LASTMOD,
+            "changefreq": "weekly",
+            "priority": "0.9",
+            "alternates": [],
+        },
+        {
+            "loc": f"{base}/preguntas",
+            "lastmod": SITE_LASTMOD,
+            "changefreq": "monthly",
+            "priority": "0.7",
+            "alternates": [],
+        },
+        {
+            "loc": f"{base}/app",
+            "lastmod": SITE_LASTMOD,
+            "changefreq": "weekly",
+            "priority": "0.9",
+            "alternates": [("es", f"{base}/app"), ("en", f"{base}/en/app"), ("x-default", f"{base}/app")],
+        },
+        {
+            "loc": f"{base}/en/app",
+            "lastmod": SITE_LASTMOD,
+            "changefreq": "weekly",
+            "priority": "0.8",
+            "alternates": [("es", f"{base}/app"), ("en", f"{base}/en/app"), ("x-default", f"{base}/app")],
+        },
     ]
     xml_lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
     ]
     for entry in entries:
         xml_lines.extend(
             [
                 "  <url>",
                 f"    <loc>{xml_escape(entry['loc'])}</loc>",
-                f"    <lastmod>{today}</lastmod>",
+                f"    <lastmod>{entry['lastmod']}</lastmod>",
                 f"    <changefreq>{entry['changefreq']}</changefreq>",
                 f"    <priority>{entry['priority']}</priority>",
-                "  </url>",
             ]
         )
+        for hreflang, href in entry["alternates"]:
+            xml_lines.append(
+                f'    <xhtml:link rel="alternate" hreflang="{xml_escape(hreflang)}" href="{xml_escape(href)}"/>'
+            )
+        xml_lines.append("  </url>")
     xml_lines.append("</urlset>")
     return Response("\n".join(xml_lines), content_type="application/xml; charset=utf-8")
 
 
 @app.route("/preview/email/participant", methods=["GET"])
 def preview_participant_email():
+    if is_production_env():
+        return Response("Not found", status=404)
     giver = {"name": "Carla", "email": "carla@example.com"}
     receiver = {"name": "Pablo", "email": "pablo@example.com"}
     meta = {
@@ -1969,6 +2509,8 @@ def preview_participant_email():
 
 @app.route("/preview/email/admin", methods=["GET"])
 def preview_admin_email():
+    if is_production_env():
+        return Response("Not found", status=404)
     participants = [
         {"name": "Nora", "email": "nora@example.com", "is_admin": True},
         {"name": "Carla", "email": "carla@example.com", "is_admin": False},
@@ -2020,13 +2562,16 @@ def sorteo_view(code: str):
 @app.route("/api/sorteo", methods=["POST"])
 @app.route("/api/draw", methods=["POST"])  # alias antiguo
 def api_draw():
-    payload = request.get_json(force=True) or {}
-    send_notifications = bool(payload.get("send"))
-    meta = payload.get("meta") or {}
-    mode_override = (payload.get("mode") or "").strip().lower() or None
-    channel = normalize_channel(payload.get("channel"))
-
+    payload = {}
     try:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            raise AppError("Cuerpo JSON invalido.")
+        send_notifications = bool(payload.get("send"))
+        meta = payload.get("meta") or {}
+        mode_override = None if is_production_env() else ((payload.get("mode") or "").strip().lower() or None)
+        channel = normalize_channel(payload.get("channel"))
+
         ensure_database_schema()
         participants = validate_participants(payload.get("participants") or [], channel)
         exclusions = validate_exclusions(payload.get("exclusions") or [], {p["email"] for p in participants}, channel)
@@ -2042,17 +2587,12 @@ def api_draw():
                 raise AppError("Modo de WhatsApp invalido. Usa console o kapso.")
 
         admin = next(p for p in participants if p["is_admin"])
-        meta_clean = {
-            "budget": (meta.get("budget") or "").strip(),
-            "deadline": (meta.get("deadline") or "").strip(),
-            "note": (meta.get("note") or "").strip(),
-            "admin": admin,
-        }
+        meta_clean = validate_and_clean_meta(meta, admin)
 
         sorteo_record = None
         draw_link = None
         try:
-            sorteo_record = save_draw_to_db(participants, exclusions, assignments, meta_clean)
+            sorteo_record = save_draw_to_db(participants, exclusions, assignments, meta_clean, channel=channel)
             draw_link = build_sorteo_link(sorteo_record)
             meta_clean["code"] = sorteo_record.code
         except Exception:
@@ -2061,16 +2601,47 @@ def api_draw():
 
         delivery_status = None
         if send_notifications:
-            delivery_status = dispatch_notifications(
-                participants=participants,
-                assignments=assignments,
-                meta=meta_clean,
-                exclusions=exclusions,
-                channel=channel,
-                mode_override=mode_override,
-                admin_link=draw_link,
-                sorteo_id=sorteo_record.id if sorteo_record else None,
-            )
+            try:
+                delivery_status = dispatch_notifications(
+                    participants=participants,
+                    assignments=assignments,
+                    meta=meta_clean,
+                    exclusions=exclusions,
+                    channel=channel,
+                    mode_override=mode_override,
+                    admin_link=draw_link,
+                    sorteo_id=sorteo_record.id if sorteo_record else None,
+                )
+            except Exception:
+                # Zero participants received a message: clean up orphan draw so user can retry cleanly.
+                if sorteo_record:
+                    try:
+                        db.session.delete(sorteo_record)
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+                raise
+
+            # If SMTP/Kapso ran in live mode and 0 participants received a message, clean up orphan draw.
+            if (
+                delivery_status
+                and delivery_status.get("mode") != "console"
+                and (delivery_status.get("participant_total") or 0) > 0
+                and (delivery_status.get("participant_sent") or 0) == 0
+            ):
+                first_err = (delivery_status.get("errors") or [{}])[0].get("error") or "No se pudo entregar ningun mensaje."
+                if sorteo_record:
+                    try:
+                        db.session.delete(sorteo_record)
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+                raise AppError(
+                    f"No se pudo enviar ningun mensaje a los participantes. {first_err}",
+                    code="DELIVERY_ALL_FAILED",
+                    source=channel,
+                )
+
             if (
                 channel == "email"
                 and delivery_status
@@ -2080,16 +2651,22 @@ def api_draw():
                 schedule_bounce_polls(sorteo_record.id)
 
         default_mode = os.getenv("EMAIL_MODE", "smtp") if channel == "email" else os.getenv("WHATSAPP_MODE", "kapso")
+        has_partial_errors = bool(delivery_status and (delivery_status.get("participant_error") or 0) > 0)
+        if not send_notifications:
+            response_message = "Sorteo de prueba listo. No se enviaron mensajes."
+        elif has_partial_errors:
+            response_message = (
+                "Envio parcial de correos: algunos destinatarios fallaron."
+                if channel == "email"
+                else "Envio parcial de WhatsApp: algunos destinatarios fallaron."
+            )
+        else:
+            response_message = "Correos enviados." if channel == "email" else "Mensajes de WhatsApp enviados."
+
         response = {
             "ok": True,
-            "message": (
-                "Correos enviados."
-                if send_notifications and channel == "email"
-                else "Mensajes de WhatsApp enviados."
-                if send_notifications
-                else "Simulacion lista. No se enviaron mensajes."
-            ),
-            "assignment": assignment_for_client(assignments, participants),
+            "message": response_message,
+            "partial": has_partial_errors,
             "email_status": delivery_status,
             "delivery_status": delivery_status,
             "channel": channel,
@@ -2099,11 +2676,13 @@ def api_draw():
             "draw_link": draw_link,
             "sorteo_link": draw_link,
         }
+        if not send_notifications:
+            response["assignment"] = assignment_for_client(assignments, participants)
         return jsonify(response)
 
     except AppError as exc:
-        log_api_app_error(endpoint="/api/sorteo", payload=payload, exc=exc)
-        return jsonify(error_payload_from_exception(exc)), 400
+        log_api_app_error(endpoint="/api/sorteo", payload=payload if isinstance(payload, dict) else {}, exc=exc)
+        return jsonify(error_payload_from_exception(exc)), exc.status_code
     except Exception as exc:  # pragma: no cover - safety net
         app.logger.exception("API_UNHANDLED_ERROR endpoint=/api/sorteo")
         return jsonify(error_payload_from_exception(exc)), 500
@@ -2125,7 +2704,7 @@ def api_draw_get(code: str):
 @app.route("/api/draw/<code>/resend", methods=["POST"])  # alias antiguo
 def api_draw_resend(code: str):
     payload = request.get_json(silent=True) or {}
-    mode_override = (payload.get("mode") or "").strip().lower() or None
+    mode_override = None if is_production_env() else ((payload.get("mode") or "").strip().lower() or None)
     try:
         sorteo, data = load_draw_data(code)
         admin_contact = data.get("admin_contact") or data.get("email_admin") or ""
@@ -2140,14 +2719,29 @@ def api_draw_resend(code: str):
         exclusions = data["exclusions"]
         assignments = {item["giver_email"]: item["receiver_email"] for item in data["assignments"]}
 
+        # Cooldown on bulk resend for draws with more than LARGE_DRAW_THRESHOLD participants.
+        cooldown = resend_cooldown_seconds()
+        if len(participants) > LARGE_DRAW_THRESHOLD and cooldown > 0 and sorteo.last_resend_at:
+            last_dt = sorteo.last_resend_at
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            elapsed = (utcnow() - last_dt).total_seconds()
+            if elapsed < cooldown:
+                remaining = max(1, int(cooldown - elapsed))
+                raise AppError(
+                    f"Espera {remaining} segundos antes de volver a reenviar este sorteo de {len(participants)} participantes.",
+                    code="RESEND_COOLDOWN",
+                    status_code=429,
+                )
+
         admin = next((p for p in participants if p["is_admin"]), None)
         if not admin:
             raise AppError("No se encontro Administrador para este sorteo.")
 
         meta_clean = {
-            "budget": "",
-            "deadline": "",
-            "note": "",
+            "budget": data.get("budget") or "",
+            "deadline": data.get("deadline") or "",
+            "note": data.get("note") or "",
             "admin": admin,
             "code": data.get("code"),
         }
@@ -2161,13 +2755,25 @@ def api_draw_resend(code: str):
             admin_link=build_sorteo_link(sorteo),
             sorteo_id=sorteo.id,
         )
-        message = "Correos reenviados." if channel == "email" else "Mensajes de WhatsApp reenviados."
+        sorteo.last_resend_at = utcnow()
+        db.session.commit()
+
+        has_partial_errors = bool(delivery_status and (delivery_status.get("participant_error") or 0) > 0)
+        if has_partial_errors:
+            message = (
+                "Reenvio parcial de correos: revisa los estados con error."
+                if channel == "email"
+                else "Reenvio parcial de WhatsApp: revisa los estados con error."
+            )
+        else:
+            message = "Correos reenviados." if channel == "email" else "Mensajes de WhatsApp reenviados."
         if channel == "email" and delivery_status and delivery_status.get("mode") == "smtp":
             schedule_bounce_polls(sorteo.id)
         return jsonify(
             {
                 "ok": True,
                 "message": message,
+                "partial": has_partial_errors,
                 "email_status": delivery_status,
                 "delivery_status": delivery_status,
                 "channel": channel,
@@ -2175,7 +2781,7 @@ def api_draw_resend(code: str):
         )
     except AppError as exc:
         log_api_app_error(endpoint="/api/sorteo/<code>/resend", payload=payload, exc=exc)
-        return jsonify(error_payload_from_exception(exc)), 400
+        return jsonify(error_payload_from_exception(exc)), exc.status_code
     except Exception as exc:
         app.logger.exception("API_UNHANDLED_ERROR endpoint=/api/sorteo/<code>/resend")
         return jsonify(error_payload_from_exception(exc)), 500
@@ -2185,15 +2791,17 @@ def api_draw_resend(code: str):
 @app.route("/api/draw/<code>/participant/<int:participant_id>/resend", methods=["POST"])  # alias antiguo
 def api_draw_resend_participant(code: str, participant_id: int):
     payload = request.get_json(silent=True) or {}
-    mode_override = (payload.get("mode") or "").strip().lower() or None
+    mode_override = None if is_production_env() else ((payload.get("mode") or "").strip().lower() or None)
     try:
         sorteo, data = load_draw_data(code)
         admin_contact = data.get("admin_contact") or data.get("email_admin") or ""
         channel = normalize_channel(data.get("channel") or infer_channel_from_contact(admin_contact))
-        if channel != "email":
-            raise AppError("El reenvio individual solo esta disponible para sorteos por email.")
-        if mode_override and mode_override not in {"console", "smtp"}:
-            raise AppError("Modo de email invalido. Usa console o smtp.")
+        if mode_override:
+            allowed_modes = {"console", "smtp"} if channel == "email" else {"console", "kapso"}
+            if mode_override not in allowed_modes:
+                if channel == "email":
+                    raise AppError("Modo de email invalido. Usa console o smtp.")
+                raise AppError("Modo de WhatsApp invalido. Usa console o kapso.")
         participants = data["participants"]
         exclusions = data["exclusions"]
         assignments = {item["giver_email"]: item["receiver_email"] for item in data["assignments"]}
@@ -2207,28 +2815,38 @@ def api_draw_resend_participant(code: str, participant_id: int):
             raise AppError("No se encontro Administrador para este sorteo.")
 
         meta_clean = {
-            "budget": "",
-            "deadline": "",
-            "note": "",
+            "budget": data.get("budget") or "",
+            "deadline": data.get("deadline") or "",
+            "note": data.get("note") or "",
             "admin": admin,
             "code": sorteo.code,
         }
-        email_status = dispatch_emails(
-            participants,
-            assignments,
-            meta_clean,
-            exclusions,
-            mode_override,
+        delivery_status = dispatch_notifications(
+            participants=participants,
+            assignments=assignments,
+            meta=meta_clean,
+            exclusions=exclusions,
+            channel=channel,
+            mode_override=mode_override,
             admin_link=build_sorteo_link(sorteo),
             sorteo_id=sorteo.id,
             only_emails={participant["email"]},
             include_admin=False,
         )
-        if email_status and email_status.get("mode") == "smtp":
+        if channel == "email" and delivery_status and delivery_status.get("mode") == "smtp":
             schedule_bounce_polls(sorteo.id)
-        return jsonify({"ok": True, "message": "Correo reenviado.", "email_status": email_status})
+        ok_message = "Correo reenviado." if channel == "email" else "Mensaje de WhatsApp reenviado."
+        return jsonify(
+            {
+                "ok": True,
+                "message": ok_message,
+                "channel": channel,
+                "email_status": delivery_status,
+                "delivery_status": delivery_status,
+            }
+        )
     except AppError as exc:
-        return jsonify(error_payload_from_exception(exc)), 400
+        return jsonify(error_payload_from_exception(exc)), exc.status_code
     except Exception as exc:
         return jsonify(error_payload_from_exception(exc)), 500
 
@@ -2238,15 +2856,17 @@ def api_draw_resend_participant(code: str, participant_id: int):
 @app.route("/api/sorteo/<code>/participant/<int:participant_id>/contact", methods=["PATCH"])
 @app.route("/api/draw/<code>/participant/<int:participant_id>/contact", methods=["PATCH"])  # alias antiguo
 def api_draw_update_contact(code: str, participant_id: int):
-    payload = request.get_json(force=True) or {}
-    new_contact = (payload.get("contact") or payload.get("email") or "").strip()
-    notify_previous = bool(payload.get("notify_previous"))
     try:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            raise AppError("Cuerpo JSON invalido.")
+        new_contact = (payload.get("contact") or payload.get("email") or "").strip()
+        notify_previous = bool(payload.get("notify_previous"))
         sorteo, _ = load_draw_data(code)
         updated = update_participant_contact(sorteo, participant_id, new_contact, notify_previous)
         return jsonify({"ok": True, "participant": updated})
     except AppError as exc:
-        return jsonify(error_payload_from_exception(exc)), 400
+        return jsonify(error_payload_from_exception(exc)), exc.status_code
     except Exception as exc:
         return jsonify(error_payload_from_exception(exc)), 500
 

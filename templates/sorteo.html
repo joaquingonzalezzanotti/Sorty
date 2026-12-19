@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="format-detection" content="telephone=no,email=no,address=no">
-  <title>Sorty - Sorteo</title>
+  <title>Sorty - Panel de Administración</title>
   <meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
   <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
@@ -15,15 +15,15 @@
 </head>
 <body class="page-body">
   <nav class="topbar">
-    <div class="brand">
+    <a href="/" class="brand" aria-label="Ir al inicio de Sorty">
       <img src="{{ url_for('static', filename='sorty_logo.png') }}" alt="Sorty logo" class="brand-logo">
       <div>
         <div class="brand-name">Sorty</div>
         <div class="brand-tag">Tu amigo invisible de confianza</div>
       </div>
-    </div>
+    </a>
     <div class="top-links">
-      <span class="nav-link">Sorteo</span>
+      <span class="nav-link">Panel del sorteo</span>
       <button id="theme-toggle" class="theme-toggle" aria-label="Cambiar tema">
         <span class="theme-toggle-track">
           <span class="theme-toggle-thumb">
@@ -45,21 +45,46 @@
           <div>
             <p class="eyebrow">Vista de Administrador</p>
             <h1 class="page-title">{{ data.name or "Sorteo" }}</h1>
-            <p class="muted">Codigo: {{ data.code }} · {{ "Admin" if data.channel == "email" else "Admin WhatsApp" }}: {{ data.admin_contact or data.email_admin }}</p>
+            <p class="muted">
+              Código: <strong>{{ data.code }}</strong> ·
+              {{ "Admin Email" if data.channel == "email" else "Admin WhatsApp" }}:
+              <span id="admin-contact-display">{{ data.admin_contact or data.email_admin }}</span>
+            </p>
           </div>
-          <div class="pill">Enlace directo listo para compartir</div>
+          <div class="pill pill-private">Solo para el Administrador (no compartir en el grupo)</div>
         </div>
 
+        {% if data.budget or data.deadline or data.note %}
+        <div class="panel draw-meta-panel">
+          <div class="panel-header">
+            <p class="eyebrow">Detalles del sorteo</p>
+            <p class="muted small">Se incluyen automáticamente en cada reenvío.</p>
+          </div>
+          <div class="draw-meta-grid">
+            {% if data.budget %}
+            <div><span class="muted small">Presupuesto sugerido:</span> <strong>{{ data.budget }}</strong></div>
+            {% endif %}
+            {% if data.deadline %}
+            <div><span class="muted small">Fecha del intercambio:</span> <strong>{{ data.deadline }}</strong></div>
+            {% endif %}
+            {% if data.note %}
+            <div class="draw-meta-note"><span class="muted small">Mensaje grupal:</span> <span>{{ data.note }}</span></div>
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
+
         <div class="actions-row wrap">
-          <button class="button ghost sm" id="copy-link">Copiar enlace</button>
-          <button class="button primary sm" id="resend-btn">Reenviar mensajes</button>
-          <div id="action-msg" class="status-message muted"></div>
+          <button class="button ghost sm" id="copy-link" type="button">Copiar enlace admin</button>
+          <button class="button ghost sm" id="toggle-reveal" type="button" aria-pressed="false">Revelar asignaciones</button>
+          <button class="button primary sm" id="resend-btn" type="button">Reenviar a todos</button>
+          <div id="action-msg" class="status-message muted" role="status" aria-live="polite"></div>
         </div>
 
         <div class="panel">
           <div class="panel-header">
-            <p class="eyebrow">Asignaciones</p>
-            <p class="muted small">No cambian aunque edites contactos; solo afectan reenvios.</p>
+            <p class="eyebrow">Envíos y asignaciones</p>
+            <p class="muted small">Las asignaciones están ocultas para evitar spoilers. Podés reenviar individualmente sin revelarlas.</p>
           </div>
           <div class="table-container">
             <table class="data-table">
@@ -68,7 +93,7 @@
               </thead>
               <tbody>
                 {% for a in data.assignments %}
-                <tr data-giver-id="{{ a.giver_id }}">
+                <tr data-giver-id="{{ a.giver_id }}" data-receiver-id="{{ a.receiver_id }}">
                   <td class="cell-giver" data-label="Entrega">
                     <div class="assignment-person">
                       <strong>{{ a.giver_name }}</strong>
@@ -76,10 +101,11 @@
                     </div>
                   </td>
                   <td class="cell-receiver" data-label="Para">
-                    <div class="assignment-person">
+                    <div class="assignment-person receiver-secret hidden">
                       <strong>{{ a.receiver_name }}</strong>
                       <span class="contact-text">{{ a.receiver_contact or a.receiver_email }}</span>
                     </div>
+                    <span class="receiver-masked muted small">Oculto (tocá "Revelar asignaciones")</span>
                   </td>
                   <td class="cell-status" data-label="Estado">
                     {% if a.email_status == "sent" %}
@@ -89,13 +115,12 @@
                     {% else %}
                       <span class="status-pill status-muted">Sin datos</span>
                     {% endif %}
+                    <div class="status-error-detail{% if a.email_status != 'error' or not a.email_error %} hidden{% endif %}">
+                      {{ a.email_error or "" }}
+                    </div>
                   </td>
                   <td class="cell-actions" data-label="Acciones">
-                    {% if data.channel == "email" %}
-                    <button class="button ghost sm resend-single" data-participant-id="{{ a.giver_id }}">Reenviar</button>
-                    {% else %}
-                    <span class="muted small">No aplica</span>
-                    {% endif %}
+                    <button class="button ghost sm resend-single" type="button" data-participant-id="{{ a.giver_id }}">Reenviar</button>
                   </td>
                 </tr>
                 {% endfor %}
@@ -107,32 +132,36 @@
         <div class="panel">
           <div class="panel-header">
             <p class="eyebrow">Participantes</p>
-            <p class="muted small">Editar contacto no cambia asignaciones; afecta a reenvios.</p>
+            <p class="muted small">Corregir un contacto no cambia las asignaciones; después podés reenviarle solo a esa persona.</p>
           </div>
           <div class="participant-list">
             {% for p in data.participants %}
-            <div class="participant-row">
+            <div class="participant-row" data-participant-row="{{ p.id }}">
               <div class="participant-info">
                 <div class="name-line">
                   <span class="name">{{ p.name }}</span>
                   {% if p.is_admin %}<span class="tag">Admin</span>{% endif %}
                 </div>
-                <div class="muted email contact-text">{{ p.contact or p.email }}</div>
+                <div class="muted email contact-text" data-contact-display="{{ p.id }}">{{ p.contact or p.email }}</div>
               </div>
               <div class="participant-actions">
                 <input
                   type="{{ 'email' if data.channel == 'email' else 'text' }}"
                   value="{{ p.contact or p.email }}"
                   data-participant-id="{{ p.id }}"
+                  data-original-value="{{ p.contact or p.email }}"
                   class="input sm email-input"
                   disabled
                 >
+                {% if data.channel == "email" %}
                 <label class="inline-checkbox notify-previous">
-                  <input type="checkbox" data-notify-id="{{ p.id }}" disabled> Notificar contacto anterior
+                  <input type="checkbox" data-notify-id="{{ p.id }}" disabled> Notificar correo anterior
                 </label>
+                {% endif %}
                 <div class="action-buttons">
-                  <button class="button ghost sm edit-email" data-participant-id="{{ p.id }}">Editar</button>
-                  <button class="button primary sm save-email" data-participant-id="{{ p.id }}" disabled>Guardar</button>
+                  <button class="button ghost sm edit-email" type="button" data-participant-id="{{ p.id }}">Editar</button>
+                  <button class="button ghost sm cancel-email hidden" type="button" data-participant-id="{{ p.id }}">Cancelar</button>
+                  <button class="button primary sm save-email" type="button" data-participant-id="{{ p.id }}" disabled>Guardar</button>
                 </div>
               </div>
             </div>
@@ -143,7 +172,6 @@
     </section>
   </main>
 
-  {% if data %}
   <script>
     const themeKey = "sorty-theme";
     const savedTheme = localStorage.getItem(themeKey) || "light";
@@ -163,13 +191,20 @@
         setTheme(next);
       });
     }
+  </script>
 
+  {% if data %}
+  <script>
     const resendBtn = document.getElementById("resend-btn");
     const copyBtn = document.getElementById("copy-link");
+    const toggleRevealBtn = document.getElementById("toggle-reveal");
+    const adminContactDisplay = document.getElementById("admin-contact-display");
     const msg = document.getElementById("action-msg");
     const drawCode = {{ data.code | tojson }};
     const drawLink = {{ draw_link | tojson }};
     const drawChannel = {{ data.channel | tojson }};
+    const participantCount = {{ data.participants | length }};
+    let assignmentsRevealed = false;
 
     function setMessage(text, cls = "") {
       if (!msg) return;
@@ -177,19 +212,96 @@
       msg.className = `status-message ${cls || "muted"}`;
     }
 
+    function setAssignmentsRevealed(revealed) {
+      assignmentsRevealed = revealed;
+      document.querySelectorAll(".receiver-secret").forEach((el) => {
+        el.classList.toggle("hidden", !revealed);
+      });
+      document.querySelectorAll(".receiver-masked").forEach((el) => {
+        el.classList.toggle("hidden", revealed);
+      });
+      if (toggleRevealBtn) {
+        toggleRevealBtn.textContent = revealed ? "Ocultar asignaciones" : "Revelar asignaciones";
+        toggleRevealBtn.setAttribute("aria-pressed", revealed ? "true" : "false");
+      }
+    }
+
+    if (toggleRevealBtn) {
+      toggleRevealBtn.addEventListener("click", () => {
+        setAssignmentsRevealed(!assignmentsRevealed);
+      });
+    }
+
     if (copyBtn) {
       copyBtn.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(drawLink);
-          setMessage("Enlace copiado.", "success");
+          setMessage("Enlace de Administrador copiado.", "success");
         } catch {
           setMessage("No se pudo copiar el enlace.", "error");
         }
       });
     }
 
+    function updateStatusBadge(participantId, status, error) {
+      const row = document.querySelector(`tr[data-giver-id='${participantId}']`);
+      const badge = row?.querySelector(".status-pill");
+      const detail = row?.querySelector(".status-error-detail");
+      if (!badge) return;
+      badge.classList.remove("status-sent", "status-error", "status-muted");
+      if (status === "sent") {
+        badge.textContent = "Enviado";
+        badge.classList.add("status-sent");
+        badge.removeAttribute("title");
+        if (detail) {
+          detail.textContent = "";
+          detail.classList.add("hidden");
+        }
+      } else if (status === "error") {
+        badge.textContent = "Error al enviar";
+        badge.classList.add("status-error");
+        if (error) {
+          badge.setAttribute("title", error);
+          if (detail) {
+            detail.textContent = error;
+            detail.classList.remove("hidden");
+          }
+        } else {
+          badge.removeAttribute("title");
+          if (detail) {
+            detail.textContent = "";
+            detail.classList.add("hidden");
+          }
+        }
+      } else {
+        badge.textContent = "Sin datos";
+        badge.classList.add("status-muted");
+        badge.removeAttribute("title");
+        if (detail) {
+          detail.textContent = "";
+          detail.classList.add("hidden");
+        }
+      }
+    }
+
+    function applyBulkResults(statusObj) {
+      const results = statusObj?.results;
+      if (!Array.isArray(results)) return;
+      results.forEach((item) => {
+        if (item.participant_id) {
+          updateStatusBadge(item.participant_id, item.status, item.error);
+        }
+      });
+    }
+
     if (resendBtn) {
       resendBtn.addEventListener("click", async () => {
+        const channelLabel = drawChannel === "email" ? "correos" : "mensajes de WhatsApp";
+        const confirmed = window.confirm(
+          `¿Seguro que querés reenviar los ${channelLabel} a los ${participantCount} participantes?`
+        );
+        if (!confirmed) return;
+
         setMessage("Reenviando mensajes...", "muted");
         resendBtn.disabled = true;
         try {
@@ -200,8 +312,14 @@
           });
           const data = await res.json();
           if (!res.ok || !data?.ok) throw new Error(data?.error || "Error al reenviar.");
-          const okText = drawChannel === "email" ? "Correos reenviados." : "Mensajes de WhatsApp reenviados.";
-          setMessage(okText, "success");
+          const statusObj = data.delivery_status || data.email_status;
+          applyBulkResults(statusObj);
+          if (data.partial || (statusObj?.participant_error || 0) > 0) {
+            setMessage(data.message || "Reenvío parcial: revisá los estados con error.", "error");
+          } else {
+            const okText = drawChannel === "email" ? "Correos reenviados." : "Mensajes de WhatsApp reenviados.";
+            setMessage(okText, "success");
+          }
         } catch (err) {
           setMessage(err.message || "Error al reenviar.", "error");
         } finally {
@@ -210,36 +328,12 @@
       });
     }
 
-    function updateStatusBadge(participantId, status, error) {
-      const row = document.querySelector(`tr[data-giver-id='${participantId}']`);
-      const badge = row?.querySelector(".status-pill");
-      if (!badge) return;
-      badge.classList.remove("status-sent", "status-error", "status-muted");
-      if (status === "sent") {
-        badge.textContent = "Enviado";
-        badge.classList.add("status-sent");
-        badge.removeAttribute("title");
-      } else if (status === "error") {
-        badge.textContent = "Error al enviar";
-        badge.classList.add("status-error");
-        if (error) {
-          badge.setAttribute("title", error);
-        } else {
-          badge.removeAttribute("title");
-        }
-      } else {
-        badge.textContent = "Sin datos";
-        badge.classList.add("status-muted");
-        badge.removeAttribute("title");
-      }
-    }
-
     const resendSingleButtons = document.querySelectorAll(".resend-single");
     resendSingleButtons.forEach((btn) => {
       btn.addEventListener("click", async () => {
         const pid = btn.getAttribute("data-participant-id");
         if (!pid) return;
-        setMessage("Reenviando correo...", "muted");
+        setMessage(drawChannel === "email" ? "Reenviando correo..." : "Reenviando WhatsApp...", "muted");
         btn.disabled = true;
         try {
           const res = await fetch(`/api/sorteo/${drawCode}/participant/${pid}/resend`, {
@@ -249,16 +343,23 @@
           });
           const data = await res.json();
           if (!res.ok || !data?.ok) throw new Error(data?.error || "Error al reenviar.");
-          const result = data.email_status?.results?.find((item) => String(item.participant_id) === String(pid));
+          const statusObj = data.delivery_status || data.email_status;
+          const result = statusObj?.results?.find((item) => String(item.participant_id) === String(pid));
           if (result) {
             updateStatusBadge(pid, result.status, result.error);
             if (result.status === "error") {
-              setMessage("Error al reenviar. Revisa el estado.", "error");
+              setMessage(result.error || "Error al reenviar. Revisá el estado.", "error");
             } else {
-              setMessage("Correo reenviado.", "success");
+              setMessage(
+                drawChannel === "email" ? "Correo reenviado." : "Mensaje de WhatsApp reenviado.",
+                "success"
+              );
             }
           } else {
-            setMessage("Correo reenviado.", "success");
+            setMessage(
+              drawChannel === "email" ? "Correo reenviado." : "Mensaje de WhatsApp reenviado.",
+              "success"
+            );
           }
         } catch (err) {
           setMessage(err.message || "Error al reenviar.", "error");
@@ -269,7 +370,29 @@
     });
 
     const editButtons = document.querySelectorAll(".edit-email");
+    const cancelButtons = document.querySelectorAll(".cancel-email");
     const saveButtons = document.querySelectorAll(".save-email");
+
+    function closeParticipantEdit(pid, restoreOriginal = false) {
+      const input = document.querySelector(`input[data-participant-id='${pid}']`);
+      const notify = document.querySelector(`input[data-notify-id='${pid}']`);
+      const saveBtn = document.querySelector(`button.save-email[data-participant-id='${pid}']`);
+      const cancelBtn = document.querySelector(`button.cancel-email[data-participant-id='${pid}']`);
+      const editBtn = document.querySelector(`button.edit-email[data-participant-id='${pid}']`);
+      if (input) {
+        if (restoreOriginal) {
+          input.value = input.getAttribute("data-original-value") || input.value;
+        }
+        input.disabled = true;
+      }
+      if (notify) {
+        notify.checked = false;
+        notify.disabled = true;
+      }
+      if (saveBtn) saveBtn.disabled = true;
+      if (cancelBtn) cancelBtn.classList.add("hidden");
+      if (editBtn) editBtn.classList.remove("hidden");
+    }
 
     editButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -277,14 +400,40 @@
         const input = document.querySelector(`input[data-participant-id='${pid}']`);
         const notify = document.querySelector(`input[data-notify-id='${pid}']`);
         const saveBtn = document.querySelector(`button.save-email[data-participant-id='${pid}']`);
+        const cancelBtn = document.querySelector(`button.cancel-email[data-participant-id='${pid}']`);
         if (!input || !saveBtn) return;
         input.disabled = false;
         if (notify) notify.disabled = false;
         saveBtn.disabled = false;
+        if (cancelBtn) cancelBtn.classList.remove("hidden");
+        btn.classList.add("hidden");
         input.focus();
         input.select();
       });
     });
+
+    cancelButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.getAttribute("data-participant-id");
+        closeParticipantEdit(pid, true);
+      });
+    });
+
+    function syncParticipantContactUI(pid, newContact, isAdminUpdated) {
+      const display = document.querySelector(`[data-contact-display='${pid}']`);
+      if (display) display.textContent = newContact;
+
+      const giverRow = document.querySelector(`tr[data-giver-id='${pid}'] .cell-giver .contact-text`);
+      if (giverRow) giverRow.textContent = newContact;
+
+      const receiverRow = document.querySelector(`tr[data-receiver-id='${pid}'] .cell-receiver .contact-text`);
+      if (receiverRow) receiverRow.textContent = newContact;
+
+      if (isAdminUpdated && adminContactDisplay) {
+        adminContactDisplay.textContent = newContact;
+      }
+      updateStatusBadge(pid, null, null);
+    }
 
     saveButtons.forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -305,11 +454,19 @@
           });
           const data = await res.json();
           if (!res.ok || !data?.ok) throw new Error(data?.error || "Error al guardar.");
-          input.value = data.participant.contact || data.participant.email;
-          input.disabled = true;
-          if (notify) notify.disabled = true;
-          btn.disabled = true;
-          setMessage("Contacto actualizado. Reenvia cuando quieras.", "success");
+          const updatedContact = data.participant.contact || data.participant.email;
+          input.value = updatedContact;
+          input.setAttribute("data-original-value", updatedContact);
+          closeParticipantEdit(pid, false);
+          syncParticipantContactUI(pid, updatedContact, Boolean(data.participant.admin_contact_updated));
+          if (data.participant.notify_error) {
+            setMessage(
+              `Contacto actualizado, pero falló el aviso al correo anterior: ${data.participant.notify_error}`,
+              "error"
+            );
+          } else {
+            setMessage("Contacto actualizado. Ya podés reenviarle desde la tabla.", "success");
+          }
         } catch (err) {
           setMessage(err.message || "Error al guardar.", "error");
           btn.disabled = false;

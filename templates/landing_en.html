@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sorty | Free, ad-free Secret Santa via Email or WhatsApp</title>
+  <meta name="description" content="Set up your Secret Santa draw in a minute — free, ad-free, and with no sign-up. Send private matches via Email or WhatsApp.">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <link rel="canonical" href="{{ canonical_url }}">
+  <link rel="alternate" hreflang="es" href="{{ es_url }}">
+  <link rel="alternate" hreflang="en" href="{{ en_url }}">
+  <link rel="alternate" hreflang="x-default" href="{{ es_url }}">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Sorty | Free, ad-free Secret Santa via Email or WhatsApp">
+  <meta property="og:description" content="Set up your draw in a minute with exclusions and private delivery via Email or WhatsApp.">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta property="og:image" content="{{ og_image_url }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Sorty">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Sorty | Ad-free Secret Santa via Email or WhatsApp">
+  <meta name="twitter:description" content="Free, ad-free Secret Santa generator with exclusions and private Email or WhatsApp delivery.">
+  <meta name="twitter:image" content="{{ og_image_url }}">
+
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
+  <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Sorty",
+    "applicationCategory": "UtilityApplication",
+    "operatingSystem": "Web",
+    "url": {{ canonical_url | tojson }},
+    "description": "Free, ad-free web app to organize Secret Santa draws with exclusions and private Email or WhatsApp delivery.",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How does Secret Santa on WhatsApp work?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Pick WhatsApp, add your group's numbers, and draw. Each guest receives their private match directly in their chat."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Sorty really free and ad-free?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. No ads, no pop-ups, and no accounts needed."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I prevent couples or family from drawing each other?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Enable mutual exclusion to block both directions in one click."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the organizer get spoiled?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Not by default: assignments stay hidden behind a reveal button so you can edit contacts and resend without seeing names."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body class="landing">
+  <nav class="topbar" aria-label="Main navigation">
+    <div class="brand">
+      <img src="{{ url_for('static', filename='sorty_logo.png') }}" alt="Sorty logo" class="brand-logo">
+      <div>
+        <div class="brand-name">Sorty</div>
+        <div class="brand-tag">Secret Santa</div>
+      </div>
+    </div>
+    <div class="top-links">
+      <a href="#channels" class="nav-link">Channels</a>
+      <a href="#how-it-works" class="nav-link">How it works</a>
+      <a href="#faq" class="nav-link">FAQ</a>
+      <a href="{{ es_url }}" class="lang-toggle" aria-label="Cambiar a Español">ES</a>
+      <a href="{{ app_url }}" class="button primary small landing-app-link">Open app</a>
+      <button id="theme-toggle" class="theme-toggle" aria-label="Toggle theme">
+        <span class="theme-toggle-track">
+          <span class="theme-toggle-thumb">
+            <span class="theme-toggle-icon sun" aria-hidden="true">&#9728;</span>
+            <span class="theme-toggle-icon moon" aria-hidden="true">&#9790;</span>
+          </span>
+        </span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="page landing-page">
+    <header class="hero landing-hero" id="top">
+      <div class="landing-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Sorty · Secret Santa</p>
+          <h1>The Secret Santa your group actually wants to use</h1>
+          <p class="lede">Set it up in a minute and send each match via Email or WhatsApp. Free and ad-free.</p>
+          <div class="hero-badges">
+            <span class="badge soft">Ad-free</span>
+            <span class="badge soft">Email or WhatsApp</span>
+            <span class="badge soft">No sign-up</span>
+          </div>
+          <div class="landing-actions">
+            <a href="{{ app_url }}" class="button primary">Create draw</a>
+            <a href="#how-it-works" class="button ghost">How it works</a>
+          </div>
+        </div>
+
+        <aside class="landing-preview" aria-label="Message preview">
+          <div class="mock-shell">
+            <div class="mock-tabs" role="tablist" aria-label="Preview channel">
+              <button type="button" class="mock-tab is-active" data-mock-tab="wa" role="tab" aria-selected="true">WhatsApp</button>
+              <button type="button" class="mock-tab" data-mock-tab="email" role="tab" aria-selected="false">Email</button>
+            </div>
+
+            <div class="mock-panel" data-mock-panel="wa">
+              <div class="mock-wa-header">
+                <img src="{{ url_for('static', filename='sorty_logo.png') }}" alt="" class="mock-avatar">
+                <div>
+                  <div class="mock-sender">Sorty</div>
+                  <div class="mock-sub">Private message</div>
+                </div>
+              </div>
+              <div class="mock-wa-bubble">
+                <p class="mock-wa-greeting">Hi Lucas 👋</p>
+                <p class="mock-wa-match">You're gifting to: <strong>Sofía</strong></p>
+                <p class="mock-wa-meta">Budget: 30 · December 24</p>
+                <span class="mock-wa-time">22:14</span>
+              </div>
+            </div>
+
+            <div class="mock-panel hidden" data-mock-panel="email">
+              <div class="mock-email-top">
+                <div class="mock-email-subject">Your Secret Santa · Sorty</div>
+                <div class="mock-sub">sorty.com.ar</div>
+              </div>
+              <div class="mock-email-box">
+                <span class="mock-email-kicker">You're gifting to</span>
+                <strong>Sofía</strong>
+                <span class="mock-email-meta">Budget: 30 · December 24</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </header>
+
+    <section class="landing-section" id="channels" aria-labelledby="en-ch-heading">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">Channels</p>
+          <h2 id="en-ch-heading">Email or WhatsApp, your choice</h2>
+        </div>
+      </div>
+      <div class="channel-cards-grid">
+        <article class="channel-card channel-card-highlight">
+          <div class="channel-card-top">
+            <span class="channel-icon channel-icon-wa" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+              </svg>
+            </span>
+            <span class="channel-card-badge">Most popular</span>
+          </div>
+          <h3>Via WhatsApp</h3>
+          <p>Delivered straight to their chat. Nobody checks spam or clicks sketchy group links.</p>
+          <a href="{{ app_whatsapp_url }}" class="inline-action-link">Draw via WhatsApp →</a>
+        </article>
+        <article class="channel-card">
+          <div class="channel-card-top">
+            <span class="channel-icon channel-icon-mail" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+              </svg>
+            </span>
+            <span class="channel-card-badge">Classic</span>
+          </div>
+          <h3>Via Email</h3>
+          <p>Built for work and remote teams. Delivery status and one-click edits if an email bounces.</p>
+          <a href="{{ app_url }}" class="inline-action-link">Draw via Email →</a>
+        </article>
+      </div>
+    </section>
+
+    <section class="landing-section" id="benefits" aria-labelledby="en-why-heading">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">Benefits</p>
+          <h2 id="en-why-heading">Built to work smoothly on the first try</h2>
+        </div>
+      </div>
+      <div class="landing-cards">
+        <article class="landing-card">
+          <span class="card-badge-pill">Ad-free</span>
+          <h3>Zero ads</h3>
+          <p>No banners, no pop-ups, and no mandatory accounts.</p>
+        </article>
+        <article class="landing-card">
+          <span class="card-badge-pill">Smart rules</span>
+          <h3>Mutual exclusions</h3>
+          <p>Keep couples or family apart in a single click.</p>
+        </article>
+        <article class="landing-card">
+          <span class="card-badge-pill">Full control</span>
+          <h3>Spoiler-free admin</h3>
+          <p>Fix a contact and resend with assignments hidden.</p>
+        </article>
+        <article class="landing-card">
+          <span class="card-badge-pill">Private</span>
+          <h3>Direct delivery</h3>
+          <p>Each guest only sees who they drew.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="landing-section" id="how-it-works" aria-labelledby="en-how-heading">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">How it works</p>
+          <h2 id="en-how-heading">Done in three steps</h2>
+        </div>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card">
+          <span class="step-number">1</span>
+          <h3>Add your group</h3>
+          <p>Pick Email or WhatsApp and mark who organizes.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">2</span>
+          <h3>Set your rules</h3>
+          <p>Mutual exclusions, budget, or exchange date.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">3</span>
+          <h3>Send privately</h3>
+          <p>Everyone receives their match right away.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="landing-section" id="faq" aria-labelledby="en-faq-heading">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">FAQ</p>
+          <h2 id="en-faq-heading">Frequently asked questions</h2>
+        </div>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item">
+          <summary>How does Secret Santa on WhatsApp work?</summary>
+          <p>Pick WhatsApp, add phone numbers, and draw. Each guest gets their private match straight in their chat.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Is it really free and ad-free?</summary>
+          <p>Yes. No ads, no pop-ups, and no sign-up.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Can I prevent couples or family from matching?</summary>
+          <p>Yes. Toggle "Mutual exclusion" to block both directions in one click.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Does the organizer get spoiled?</summary>
+          <p>Not by default: assignments stay hidden behind a reveal button so you can manage resends safely.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="landing-cta landing-cta-dark">
+      <div>
+        <h2>Start your draw now</h2>
+        <p>Free, ad-free, ready in a minute.</p>
+      </div>
+      <a href="{{ app_url }}" class="button primary">Start free</a>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <div class="brand-name">Sorty</div>
+      <div class="brand-tag">Email or WhatsApp · Ad-free</div>
+    </div>
+    <div class="footer-right">
+      <a href="{{ es_url }}" class="footer-link">Español</a>
+      <a href="{{ app_url }}" class="footer-link">Create draw</a>
+      <span class="footer-author">Built by <a href="https://www.linkedin.com/in/joaquin-gonzalez-zanotti/" target="_blank" rel="noopener" class="footer-siglas">JGZ</a></span>
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='landing.js') }}"></script>
+</body>
+</html>

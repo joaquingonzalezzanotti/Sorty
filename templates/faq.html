@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preguntas frecuentes sobre Sorty | Amigo invisible por Email o WhatsApp</title>
+  <meta name="description" content="Respondemos todas las dudas sobre cómo organizar tu amigo invisible gratis y sin publicidad por Email o WhatsApp en Sorty.">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <link rel="canonical" href="{{ canonical_url }}">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Preguntas frecuentes | Sorty">
+  <meta property="og:description" content="Privacidad, envíos por Email o WhatsApp, exclusiones mutuas, corrección de contactos y más.">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta property="og:image" content="{{ og_image_url }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Sorty">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Preguntas frecuentes | Sorty">
+  <meta name="twitter:description" content="Todo sobre cómo organizar tu amigo invisible gratis y sin publicidad en Sorty.">
+  <meta name="twitter:image" content="{{ og_image_url }}">
+
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
+  <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "¿Sorty es gratis y sin publicidad?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Sí. Sorty es gratuito, no tiene banners ni pop-ups publicitarios y nadie necesita crear una cuenta ni descargar una aplicación."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Cómo elijo entre Email o WhatsApp?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Al empezar tu sorteo elegís el canal del grupo (Email o WhatsApp). Todos los participantes del sorteo reciben su asignación privada por el canal seleccionado."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Cómo funcionan las exclusiones y parejas?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Podés agregar exclusiones individuales o activar Exclusión mutua para bloquear ambos sentidos en un clic. Sorty verifica que exista una combinación válida antes de enviar."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿El Administrador se entera a quién le tocó regalar a cada uno?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No por defecto. En el panel de Administrador las asignaciones aparecen ocultas tras un botón Revelar asignaciones para que puedas ver estados y reenviar mensajes sin spoilearte."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Qué pasa si cargué mal un teléfono o un correo?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Desde el enlace de Administrador podés editar el contacto equivocado y reenviar el mensaje solo a esa persona, sin modificar las asignaciones del resto."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Cuántos participantes admite un sorteo?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Un mínimo de 3 y un máximo de 20 participantes por sorteo."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Puedo agregar presupuesto, fecha y mensaje grupal?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Sí, los tres campos son opcionales. Se guardan con el sorteo y se incluyen tanto en el envío inicial como en cualquier reenvío."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body class="landing">
+  <nav class="topbar" aria-label="Navegación principal">
+    <a href="{{ home_url }}" class="brand" aria-label="Ir al inicio de Sorty">
+      <img src="{{ url_for('static', filename='sorty_logo.png') }}" alt="Logo de Sorty" class="brand-logo">
+      <div>
+        <div class="brand-name">Sorty</div>
+        <div class="brand-tag">Amigo invisible</div>
+      </div>
+    </a>
+    <div class="top-links">
+      <a href="{{ home_url }}" class="nav-link">Inicio</a>
+      <a href="{{ whatsapp_page_url }}" class="nav-link">Por WhatsApp</a>
+      <a href="{{ app_url }}" class="button primary small landing-app-link">Ir a la app</a>
+      <button id="theme-toggle" class="theme-toggle" aria-label="Cambiar tema">
+        <span class="theme-toggle-track">
+          <span class="theme-toggle-thumb">
+            <span class="theme-toggle-icon sun" aria-hidden="true">&#9728;</span>
+            <span class="theme-toggle-icon moon" aria-hidden="true">&#9790;</span>
+          </span>
+        </span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="page landing-page">
+    <header class="faq-page-header">
+      <h1>Preguntas frecuentes</h1>
+      <p class="lede">Todo lo que necesitás saber sobre sorteos por Email o WhatsApp, privacidad y exclusiones.</p>
+    </header>
+
+    <section class="landing-section" aria-labelledby="faq-general">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">General</p>
+          <h2 id="faq-general">Privacidad y funcionamiento</h2>
+        </div>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary>¿Sorty es gratis y sin publicidad?</summary>
+          <p>Sí. Funciona sin banners, sin pop-ups y sin pedirle cuenta ni descargas a tus invitados.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿El Administrador se spoilea su propio amigo invisible?</summary>
+          <p>No por defecto: en el panel de gestión las asignaciones vienen ocultas tras un botón "Revelar asignaciones", así podés corregir contactos y reenviar sin ver los nombres.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Cuántos participantes admite un sorteo?</summary>
+          <p>Desde 3 hasta 20 participantes por sorteo.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="landing-section" aria-labelledby="faq-channels">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">Canales</p>
+          <h2 id="faq-channels">Email o WhatsApp</h2>
+        </div>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item">
+          <summary>¿Cómo elijo el canal del sorteo?</summary>
+          <p>En el paso 1 elegís Email o WhatsApp. Cada invitado recibe su asignación privada por ese canal.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Cómo cargo números argentinos de WhatsApp?</summary>
+          <p>Elegís Argentina (+54) y escribís el código de área y número sin 0 ni 15. Sorty normaliza automáticamente el prefijo +549 y evita duplicados.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Qué pasa si cargué mal un número o correo?</summary>
+          <p>En el panel de Administrador podés editar el contacto y tocar "Reenviar" solo para esa persona, sin cambiar el resto del sorteo.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="landing-section" aria-labelledby="faq-rules">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">Reglas</p>
+          <h2 id="faq-rules">Exclusiones y detalles</h2>
+        </div>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item">
+          <summary>¿Puedo evitar que se toquen parejas o familiares?</summary>
+          <p>Sí. Cargás una exclusión y, si marcás "Exclusión mutua", bloqueás ambos sentidos en un solo paso. Verificamos que exista solución válida antes de enviar.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Presupuesto, fecha y mensaje grupal son obligatorios?</summary>
+          <p>No, los tres son opcionales. Si los completás, se guardan con el sorteo y se incluyen también en los reenvíos.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="landing-cta landing-cta-dark">
+      <div>
+        <h2>¿Todo claro? Armá tu sorteo</h2>
+        <p>Elegí Email o WhatsApp y envialo en un minuto.</p>
+      </div>
+      <div class="cta-actions-inline">
+        <a href="{{ app_whatsapp_url }}" class="button primary">Por WhatsApp</a>
+        <a href="{{ app_url }}" class="button ghost cta-ghost-dark">Por Email</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <div class="brand-name">Sorty</div>
+      <div class="brand-tag">Email o WhatsApp · Sin publicidad</div>
+    </div>
+    <div class="footer-right">
+      <a href="{{ home_url }}" class="footer-link">Inicio</a>
+      <a href="{{ whatsapp_page_url }}" class="footer-link">Por WhatsApp</a>
+      <a href="{{ app_url }}" class="footer-link">Crear sorteo</a>
+      <span class="footer-author">Creado por <a href="https://www.linkedin.com/in/joaquin-gonzalez-zanotti/" target="_blank" rel="noopener" class="footer-siglas">JGZ</a></span>
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='landing.js') }}"></script>
+</body>
+</html>

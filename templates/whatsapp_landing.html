@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Amigo invisible por WhatsApp gratis y sin publicidad | Sorty</title>
+  <meta name="description" content="Hacé tu sorteo de amigo invisible por WhatsApp gratis, sin registro y sin publicidad. Cada participante recibe su asignación privada directo en su chat.">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <link rel="canonical" href="{{ canonical_url }}">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Amigo invisible por WhatsApp gratis y sin publicidad | Sorty">
+  <meta property="og:description" content="Cargá los números de tu grupo, sumá exclusiones si querés y Sorty manda cada resultado privado directo por WhatsApp.">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta property="og:image" content="{{ og_image_url }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Sorty">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Amigo invisible por WhatsApp sin publicidad | Sorty">
+  <meta name="twitter:description" content="Cada persona recibe a quién le tocó regalar directo en su WhatsApp, gratis y sin anuncios.">
+  <meta name="twitter:image" content="{{ og_image_url }}">
+
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
+  <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='sorty_logo.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "¿Los invitados tienen que instalar algo o abrir un link en el grupo?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Cada participante recibe un mensaje privado directamente en su WhatsApp con el nombre de a quién le tocó regalar, presupuesto, fecha y mensaje grupal."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Qué formato de número de WhatsApp debo cargar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Elegís el país y escribís el número local. En Argentina podés ingresarlo sin 0 ni 15 y Sorty normaliza automáticamente el formato +549 y evita números duplicados."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Qué pasa si un número estaba mal cargado?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Desde el panel de Administrador del sorteo ves el estado de cada envío, corregís ese teléfono y reenviás el WhatsApp solo a esa persona sin rehacer el sorteo."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "¿Cuántas personas puedo sumar por WhatsApp?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Desde 3 hasta 20 participantes por sorteo, con exclusiones simples o mutuas para parejas y familiares."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body class="landing">
+  <nav class="topbar" aria-label="Navegación principal">
+    <a href="{{ home_url }}" class="brand" aria-label="Ir al inicio de Sorty">
+      <img src="{{ url_for('static', filename='sorty_logo.png') }}" alt="Logo de Sorty" class="brand-logo">
+      <div>
+        <div class="brand-name">Sorty</div>
+        <div class="brand-tag">Amigo invisible</div>
+      </div>
+    </a>
+    <div class="top-links">
+      <a href="{{ home_url }}" class="nav-link">Inicio</a>
+      <a href="{{ faq_url }}" class="nav-link">Preguntas</a>
+      <a href="{{ app_whatsapp_url }}" class="button primary small landing-app-link">Sortear por WhatsApp</a>
+      <button id="theme-toggle" class="theme-toggle" aria-label="Cambiar tema">
+        <span class="theme-toggle-track">
+          <span class="theme-toggle-thumb">
+            <span class="theme-toggle-icon sun" aria-hidden="true">&#9728;</span>
+            <span class="theme-toggle-icon moon" aria-hidden="true">&#9790;</span>
+          </span>
+        </span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="page landing-page">
+    <header class="hero landing-hero">
+      <div class="landing-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Sorty · WhatsApp</p>
+          <h1>Amigo invisible por WhatsApp, sin vueltas</h1>
+          <p class="lede">Cargá los números de tu grupo y Sorty manda cada resultado privado directo al chat. Gratis y sin publicidad.</p>
+          <div class="hero-badges">
+            <span class="badge soft">Sin publicidad</span>
+            <span class="badge soft">Sin registro</span>
+            <span class="badge soft">Reenvío individual</span>
+          </div>
+          <div class="landing-actions">
+            <a href="{{ app_whatsapp_url }}" class="button primary">Crear sorteo por WhatsApp</a>
+            <a href="#como-funciona" class="button ghost">Cómo funciona</a>
+          </div>
+        </div>
+
+        <aside class="landing-preview" aria-label="Ejemplo de WhatsApp enviado por Sorty">
+          <div class="mock-shell">
+            <div class="mock-wa-header">
+              <img src="{{ url_for('static', filename='sorty_logo.png') }}" alt="" class="mock-avatar">
+              <div>
+                <div class="mock-sender">Sorty</div>
+                <div class="mock-sub">WhatsApp privado</div>
+              </div>
+            </div>
+            <div class="mock-wa-bubble">
+              <p class="mock-wa-greeting">Hola Lucas 👋</p>
+              <p class="mock-wa-match">Te tocó regalar a: <strong>Sofía</strong></p>
+              <p class="mock-wa-meta">Presupuesto: 30.000 · 24 de diciembre</p>
+              <span class="mock-wa-time">22:14</span>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </header>
+
+    <section class="landing-section" id="como-funciona" aria-labelledby="wa-how-heading">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">Cómo funciona</p>
+          <h2 id="wa-how-heading">Listo en menos de un minuto</h2>
+        </div>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card">
+          <span class="step-number">1</span>
+          <h3>Cargá nombres y teléfonos</h3>
+          <p>Elegís el país y el número. En Argentina normalizamos +549 automáticamente.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">2</span>
+          <h3>Sumá exclusiones y fecha</h3>
+          <p>Evitá parejas o familia con exclusiones mutuas y elegí la fecha desde el calendario.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">3</span>
+          <h3>Cada uno recibe su chat</h3>
+          <p>Primero salen los mensajes a invitados; al final recibís tu panel sin spoilers.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="landing-section" id="preguntas" aria-labelledby="wa-faq-heading">
+      <div class="landing-head">
+        <div>
+          <p class="eyebrow">Preguntas</p>
+          <h2 id="wa-faq-heading">Dudas sobre WhatsApp</h2>
+        </div>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item">
+          <summary>¿Los invitados tienen que instalar algo o abrir un link?</summary>
+          <p>No. Reciben su asignación directamente en un mensaje privado de WhatsApp con presupuesto, fecha y nota.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Qué formato de número debo cargar?</summary>
+          <p>Seleccionás el país y cargás el número. En Argentina podés escribirlo sin 0 ni 15 y lo normalizamos a +549.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Qué pasa si un número estaba mal?</summary>
+          <p>Desde tu panel de Administrador editás ese número y reenviás solo a esa persona, sin spoilearte el sorteo.</p>
+        </details>
+        <details class="faq-item">
+          <summary>¿Cuántas personas puedo sumar?</summary>
+          <p>Entre 3 y 20 participantes por sorteo, totalmente gratis y sin publicidad.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="landing-cta landing-cta-dark">
+      <div>
+        <h2>Hacé tu amigo invisible por WhatsApp</h2>
+        <p>Gratis, sin publicidad y con WhatsApp ya preseleccionado.</p>
+      </div>
+      <a href="{{ app_whatsapp_url }}" class="button primary">Empezar ahora</a>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <div class="brand-name">Sorty</div>
+      <div class="brand-tag">Email o WhatsApp · Sin publicidad</div>
+    </div>
+    <div class="footer-right">
+      <a href="{{ home_url }}" class="footer-link">Inicio</a>
+      <a href="{{ faq_url }}" class="footer-link">Preguntas</a>
+      <a href="{{ app_url }}" class="footer-link">Crear sorteo</a>
+      <span class="footer-author">Creado por <a href="https://www.linkedin.com/in/joaquin-gonzalez-zanotti/" target="_blank" rel="noopener" class="footer-siglas">JGZ</a></span>
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='landing.js') }}"></script>
+</body>
+</html>
